@@ -40,7 +40,8 @@ const Dashboard = () => {
   const { activeMode, setMode } = useUIStore();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { studentTotal, teacherTotal, staffTotal, fetchBootstrap } = useSchoolStore();
+  const { studentTotal, teacherTotal, staffTotal, academicYears, fetchBootstrap } = useSchoolStore();
+  const activeYearName = academicYears.find((y) => y.isActive)?.name;
   const user = useAuthStore((s) => s.user);
   const isTeacher = user?.role === 'teacher';
   const isMonitor = user?.role === 'monitor';
@@ -87,21 +88,67 @@ const Dashboard = () => {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Role gating lives in lib/permissions.ts (MODULE_ROLES) — mirrors the
-  // backend ROLE_PERMISSIONS map. Replaces the old isTeacher/isMonitor filters
-  // that let accountant reach tiles it had no permission for.
-  const MODULES = [
-    { key: 'idcard' as ModeParam, label: 'ID Card', desc: 'Students, Teachers & Staff', color: 'blue', icon: CreditCard },
-    { key: 'accessories' as ModeParam, label: 'Fees & Books', desc: 'Fee structure & book list', color: 'amber', icon: BookOpen },
-    { key: 'attendance' as ModeParam, label: 'Attendance', desc: 'Daily marking & monthly view', color: 'purple', icon: CalendarCheck },
-    { key: 'result' as ModeParam, label: 'Result', desc: 'Marks & report cards', color: 'green', icon: BarChart3 },
-    { key: 'finance' as ModeParam, label: 'Finance', desc: 'Accounting & fees', color: 'rose', icon: Wallet },
-    { key: 'routine' as ModeParam, label: 'Routine', desc: 'Weekly class schedule', color: 'indigo', icon: ClipboardList },
-    { key: 'exam-routine' as ModeParam, label: 'Exam Schedule', desc: 'Exam timetable management', color: 'cyan', icon: Calendar },
-    { key: 'session-year' as ModeParam, label: 'Session Year', desc: 'Manage academic years & promote students', color: 'amber', icon: CalendarDays },
-    { key: 'announcements' as ModeParam, label: 'Announcements', desc: 'Create & manage notices', color: 'purple', icon: Megaphone },
-    { key: 'services' as ModeParam, label: 'Services', desc: 'Manage service types & auto-fee setup', color: 'sky', icon: Settings },
-    { key: 'scheduler' as ModeParam, label: 'Scheduling', desc: 'Dues reminders & cron jobs', color: 'cyan', icon: Clock },
-  ].filter((m) => canUseModule(user?.role, m.key as ModuleKey));
+  // backend ROLE_PERMISSIONS map. Grouped by workflow so daily actions stay
+  // prominent and setup/admin tools stay organized.
+  type TileItem =
+    | { kind: 'mode'; key: ModeParam; label: string; desc: string; color: string; icon: typeof CreditCard }
+    | { kind: 'route'; key: string; to: string; label: string; desc: string; color: string; icon: typeof CreditCard };
+
+  const MODULE_GROUPS: { title: string; items: TileItem[] }[] = [
+    {
+      title: 'Daily Operations',
+      items: [
+        { kind: 'mode', key: 'attendance', label: 'Attendance', desc: 'Daily marking & monthly view', color: 'purple', icon: CalendarCheck },
+        { kind: 'mode', key: 'result', label: 'Result', desc: 'Marks & report cards', color: 'green', icon: BarChart3 },
+        { kind: 'mode', key: 'idcard', label: 'ID Card', desc: 'Students, Teachers & Staff', color: 'blue', icon: CreditCard },
+        { kind: 'mode', key: 'announcements', label: 'Announcements', desc: 'Create & manage notices', color: 'indigo', icon: Megaphone },
+      ],
+    },
+    {
+      title: 'Finance & Resources',
+      items: [
+        { kind: 'mode', key: 'finance', label: 'Finance', desc: 'Accounting & fees', color: 'rose', icon: Wallet },
+        { kind: 'mode', key: 'accessories', label: 'Fee & Book List', desc: 'Fee structure & book list', color: 'amber', icon: BookOpen },
+        { kind: 'mode', key: 'services', label: 'Services', desc: 'Service types & auto-fee setup', color: 'sky', icon: Settings },
+      ],
+    },
+    {
+      title: 'Academic Planning',
+      items: [
+        { kind: 'mode', key: 'routine', label: 'Routine', desc: 'Weekly class schedule', color: 'indigo', icon: ClipboardList },
+        { kind: 'mode', key: 'exam-routine', label: 'Exam Schedule', desc: 'Exam timetable management', color: 'cyan', icon: Calendar },
+        { kind: 'mode', key: 'session-year', label: 'Session Year', desc: 'Academic years & promotion', color: 'amber', icon: CalendarDays },
+      ],
+    },
+    {
+      title: 'System & Portals',
+      items: [
+        { kind: 'mode', key: 'scheduler', label: 'Scheduling', desc: 'Dues reminders & cron jobs', color: 'cyan', icon: Clock },
+        ...(isAdmin
+          ? [
+              { kind: 'route' as const, key: 'parent-portal', to: '/parent', label: 'Parent Portal', desc: 'Preview attendance, fees, results', color: 'blue', icon: UserCheck },
+              { kind: 'route' as const, key: 'teacher-portal', to: '/teacher', label: 'Teacher Portal', desc: 'Preview routine, homework, diary', color: 'green', icon: GraduationCap },
+            ]
+          : []),
+      ],
+    },
+  ];
+
+  const visibleGroups = MODULE_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((item) => item.kind === 'route' || canUseModule(user?.role, item.key as ModuleKey)),
+  })).filter((g) => g.items.length > 0);
+
+  const bgMap: Record<string, string> = {
+    blue: 'from-blue-500 to-blue-700',
+    amber: 'from-amber-500 to-orange-700',
+    green: 'from-green-500 to-emerald-700',
+    rose: 'from-rose-500 to-rose-700',
+    purple: 'from-purple-500 to-purple-700',
+    indigo: 'from-indigo-500 to-indigo-700',
+    cyan: 'from-cyan-500 to-cyan-700',
+    sky: 'from-sky-500 to-sky-700',
+  };
 
   return (
     <Layout>
@@ -114,7 +161,7 @@ const Dashboard = () => {
             <div className="absolute inset-0 bg-white/5 [mask-image:radial-gradient(ellipse_at_top_right,black_30%,transparent_70%)]" />
             <div className="absolute top-0 right-0 w-40 h-40 bg-white/5 rounded-full -translate-y-1/2 translate-x-1/4" />
             <div className="relative flex items-center gap-4">
-              <button onClick={() => handleSetMode(null)} className="hidden sm:block">
+              <button type="button" onClick={() => handleSetMode(null)} aria-label="Dashboard home" className="hidden sm:block">
                 <img src={SCHOOL_LOGO} alt="School logo" className="w-14 h-14 rounded-full border-2 border-white/20 shadow-lg object-cover cursor-pointer hover:scale-105 transition-transform" />
               </button>
               <div className="flex-1">
@@ -123,7 +170,7 @@ const Dashboard = () => {
               </div>
               <div className="hidden sm:flex items-center gap-1 text-[10px] text-white/50 uppercase tracking-wider bg-white/10 px-3 py-1.5 rounded-full">
                 <Sparkles size={12} />
-                <span>{new Date().getFullYear()} Session</span>
+                <span>{activeYearName || `${new Date().getFullYear()} Session`}</span>
               </div>
             </div>
           </div>
@@ -184,54 +231,37 @@ const Dashboard = () => {
           </div>
           )}
 
-          {/* Module Tiles */}
+          {/* Categorized Module Tiles */}
           {!isPendingViewer && (
-          <div className="grid grid-cols-2 gap-3">
-            {MODULES.map((m) => {
-              const Icon = m.icon;
-              const bgMap: Record<string, string> = { blue: 'from-blue-500 to-blue-700', amber: 'from-amber-500 to-orange-700', green: 'from-green-500 to-emerald-700', rose: 'from-rose-500 to-rose-700', purple: 'from-purple-500 to-purple-700', indigo: 'from-indigo-500 to-indigo-700', cyan: 'from-cyan-500 to-cyan-700', sky: 'from-sky-500 to-sky-700' };
-              return (
-                <button key={m.key} onClick={() => handleSetMode(m.key)}
-                  className="group relative bg-white dark:bg-[#1a1a2e] p-5 rounded-2xl border border-school-border dark:border-[#2a2a3e] text-left card-shadow overflow-hidden"
-                >
-                  <div className={`w-12 h-12 bg-gradient-to-br ${bgMap[m.color]} text-white rounded-2xl flex items-center justify-center mb-3 group-hover:scale-110 transition-transform shadow-sm`}>
-                    <Icon size={24} />
+            <div className="space-y-6">
+              {visibleGroups.map((group) => (
+                <section key={group.title} aria-label={group.title}>
+                  <h2 className="text-[11px] font-bold uppercase tracking-widest text-school-muted mb-2.5 px-0.5">
+                    {group.title}
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                    {group.items.map((m) => {
+                      const Icon = m.icon;
+                      return (
+                        <button
+                          key={m.key}
+                          type="button"
+                          onClick={() => (m.kind === 'route' ? navigate(m.to) : handleSetMode(m.key))}
+                          className="group relative bg-white dark:bg-[#1a1a2e] p-4 rounded-2xl border border-school-border dark:border-[#2a2a3e] text-left card-shadow overflow-hidden hover:border-school-accent/40 transition-colors"
+                        >
+                          <div className={`w-10 h-10 bg-gradient-to-br ${bgMap[m.color]} text-white rounded-xl flex items-center justify-center mb-3 group-hover:scale-110 transition-transform shadow-sm`}>
+                            <Icon size={20} />
+                          </div>
+                          <div className="font-bold text-sm text-school-primary dark:text-[#e0e0e8]">{m.label}</div>
+                          <div className="text-[11px] text-school-muted mt-0.5 leading-snug">{m.desc}</div>
+                          <ArrowRight size={14} className="absolute bottom-3.5 right-3.5 text-school-muted opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0" />
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="font-bold text-sm text-school-primary dark:text-[#e0e0e8]">{m.label}</div>
-                  <div className="text-[11px] text-school-muted mt-0.5">{m.desc}</div>
-                  <ArrowRight size={14} className="absolute bottom-4 right-4 text-school-muted opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0" />
-                </button>
-              );
-            })}
-          </div>
-          )}
-
-          {/* Parent Portal — admins can preview */}
-          {isAdmin && (
-            <button onClick={() => navigate('/parent')}
-              className="w-full group relative bg-white dark:bg-[#1a1a2e] p-5 rounded-2xl border border-school-border dark:border-[#2a2a3e] text-left card-shadow overflow-hidden"
-            >
-              <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-indigo-700 text-white rounded-2xl flex items-center justify-center mb-3 group-hover:scale-110 transition-transform shadow-sm">
-                <UserCheck size={24} />
-              </div>
-              <div className="font-bold text-sm text-school-primary dark:text-[#e0e0e8]">Parent Portal</div>
-              <div className="text-[11px] text-school-muted mt-0.5">View as parent — attendance, fees, results</div>
-              <ArrowRight size={14} className="absolute bottom-4 right-4 text-school-muted opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0" />
-            </button>
-          )}
-
-          {/* Teacher Portal — admins can preview */}
-          {isAdmin && (
-            <button onClick={() => navigate('/teacher')}
-              className="w-full group relative bg-white dark:bg-[#1a1a2e] p-5 rounded-2xl border border-school-border dark:border-[#2a2a3e] text-left card-shadow overflow-hidden"
-            >
-              <div className="w-12 h-12 bg-gradient-to-br from-emerald-500 to-emerald-700 text-white rounded-2xl flex items-center justify-center mb-3 group-hover:scale-110 transition-transform shadow-sm">
-                <GraduationCap size={24} />
-              </div>
-              <div className="font-bold text-sm text-school-primary dark:text-[#e0e0e8]">Teacher Portal</div>
-              <div className="text-[11px] text-school-muted mt-0.5">View as teacher — routine, homework, diary</div>
-              <ArrowRight size={14} className="absolute bottom-4 right-4 text-school-muted opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0" />
-            </button>
+                </section>
+              ))}
+            </div>
           )}
 
           {/* Engagement Widget — teachers & admins */}
