@@ -119,6 +119,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
     logout: async () => {
       await api.post('/auth/logout/').catch(() => {});
       clearTokens();
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHES' });
+      }
       set({ user: null });
     },
   };

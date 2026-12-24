@@ -156,8 +156,7 @@ def set_pin(request):
 
 
 @api_view(['GET'])
-@authentication_classes([PinAuthentication, CookieJWTAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([AllowAny])
 def mobile_teachers(request):
     teachers = Teacher.objects.filter(
         deleted_at__isnull=True,

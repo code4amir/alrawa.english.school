@@ -18,7 +18,22 @@ const REF_PATHS = [
   '/api/bootstrap/', '/api/dashboard-summary/',
 ];
 const isRefRequest = (url) => REF_PATHS.some((p) => url.includes(p));
-const PRECACHE_URLS = ['manifest.json'];
+const PRECACHE_URLS = ['./', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+
+function resolveScopeUrl(rawPath) {
+  const scope = self.registration?.scope || self.location.origin + '/';
+  if (!rawPath || rawPath === '/') return scope;
+  if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) return rawPath;
+  if (rawPath.startsWith('/#')) return new URL('.' + rawPath.slice(1), scope).href;
+  if (rawPath.startsWith('/')) return new URL(rawPath.slice(1), scope).href;
+  return new URL(rawPath, scope).href;
+}
+
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'CLEAR_CACHES') {
+    e.waitUntil(Promise.all([caches.delete(REF_CACHE), caches.delete(PARENT_CACHE)]));
+  }
+});
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -87,7 +102,7 @@ self.addEventListener('fetch', (e) => {
         }
         return response;
       }).catch(async () => {
-        const cached = await caches.match(e.request);
+        const cached = (await caches.match(e.request)) || (await caches.match(resolveScopeUrl('./')));
         return cached || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } });
       })
     );
@@ -110,10 +125,11 @@ self.addEventListener('push', (e) => {
   try {
     if (e.data) data = e.data.json();
   } catch {}
+  const iconUrl = resolveScopeUrl(data.icon || 'icon-192.png');
   const options = {
     body: data.body || '',
-    icon: data.icon || '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: iconUrl,
+    badge: resolveScopeUrl('icon-192.png'),
     data: data.data || {},
     vibrate: [200, 100, 200],
   };
@@ -122,7 +138,7 @@ self.addEventListener('push', (e) => {
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = e.notification.data?.url || '/';
+  const url = resolveScopeUrl(e.notification.data?.url || './');
   e.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
       for (const client of clientsList) {

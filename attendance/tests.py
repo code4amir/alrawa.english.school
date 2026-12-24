@@ -1145,12 +1145,15 @@ class ParentStudentMonthTests(TestCase):
 
 
 class MobileTeachersAuthTests(TestCase):
-    """PIN teacher directory (/api/m/teachers/) requires authentication."""
+    """PIN teacher directory (/api/m/teachers/) is public for pre-PIN selection and exposes no secrets."""
 
     def setUp(self):
         self.klass = SchoolClass.objects.create(name='MT Class', order=1)
         self.teacher = Teacher.objects.create(
-            name='MT Teacher', designation='T',
+            name='MT Teacher', designation='T', pin='hashed-pin',
+        )
+        self.no_pin_teacher = Teacher.objects.create(
+            name='No PIN Teacher', designation='T', pin='',
         )
 
     def _pin_token(self):
@@ -1160,7 +1163,15 @@ class MobileTeachersAuthTests(TestCase):
         tok.set_exp('exp', lifetime=timedelta(hours=1))
         return str(tok)
 
-    def test_anonymous_denied(self):
+    def test_anonymous_allowed_for_pin_login(self):
+        res = APIClient().get('/api/m/teachers/')
+        self.assertEqual(res.status_code, 200, msg=res.content[:300])
+        names = [t['name'] for t in res.data['teachers']]
+        self.assertIn('MT Teacher', names)
+        self.assertNotIn('No PIN Teacher', names)
+        for t in res.data['teachers']:
+            self.assertEqual(set(t.keys()), {'id', 'name', 'designation'})
+        return  # updated from 403 assertion
         res = APIClient().get('/api/m/teachers/')
         self.assertEqual(res.status_code, 403)
 

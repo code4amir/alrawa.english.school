@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Toast, { toast } from '../components/Toast';
-import { setTokens } from '../stores/api';
 import { API_URL, TERM_NAMES } from '../lib/config';
 
 const API_BASE = API_URL.replace(/\/+$/, '');
@@ -19,7 +18,8 @@ interface Holiday { id: string; date: string; name: string; type: string; }
 const STATUS_NAMES: Record<string, string> = { present: 'Present', absent: 'Absent' };
 
 function todayStr() {
-  return new Date().toISOString().split('T')[0];
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 async function apiGet(path: string, token: string = import.meta.env.VITE_API_TOKEN || '', params?: Record<string, string>) {
@@ -256,7 +256,6 @@ export default function PinAttendance() {
     try {
       const data = await apiPost('/m/auth/pin/', '', { teacher_id: selectedTeacher.id, pin });
             const jwt = data.access || data.token;
-            setTokens(jwt, null);
             setToken(jwt);
             const role = data.teacher?.role || null;
             setTeacherRole(role);
