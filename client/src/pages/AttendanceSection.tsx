@@ -103,11 +103,18 @@ async function downloadAllClassesPDF(data: AllClassesDailyData) {
   doc.setFillColor(...NAVY); doc.rect(M, y, CW, HH, 'F');
   doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(255, 255, 255);
   const cols = [CW * 0.3, CW * 0.175, CW * 0.175, CW * 0.175, CW * 0.175];
-  doc.text('Class', M + 2, y + 4.5);
-  doc.text('Total', M + cols[0] + 2, y + 4.5);
-  doc.text('Present', M + cols[0] * 2 + 2, y + 4.5);
-  doc.text('Absent', M + cols[0] * 3 + 2, y + 4.5);
-  doc.text('Unmarked', M + cols[0] * 4 + 2, y + 4.5);
+  const colX = [
+    M,
+    M + cols[0],
+    M + cols[0] + cols[1],
+    M + cols[0] + cols[1] + cols[2],
+    M + cols[0] + cols[1] + cols[2] + cols[3],
+  ];
+  doc.text('Class', colX[0] + 2, y + 4.5);
+  doc.text('Total', colX[1] + 2, y + 4.5);
+  doc.text('Present', colX[2] + 2, y + 4.5);
+  doc.text('Absent', colX[3] + 2, y + 4.5);
+  doc.text('Unmarked', colX[4] + 2, y + 4.5);
   y += HH;
   let gTot = 0, gPre = 0, gAbs = 0;
   data.classes.forEach(function(c, ri) {
@@ -115,11 +122,11 @@ async function downloadAllClassesPDF(data: AllClassesDailyData) {
     doc.setFillColor(ri % 2 === 0 ? 255 : 244, ri % 2 === 0 ? 253 : 239, ri % 2 === 0 ? 247 : 230);
     doc.rect(M, y, CW, RH, 'F');
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...NAVY);
-    doc.text(c.class.name, M + 2, y + 4);
-    doc.text(String(c.total_students), M + cols[0] + 2, y + 4);
-    doc.text(String(c.present), M + cols[0] * 2 + 2, y + 4);
-    doc.text(String(c.absent), M + cols[0] * 3 + 2, y + 4);
-    doc.text(String(c.unmarked), M + cols[0] * 4 + 2, y + 4);
+    doc.text(c.class.name, colX[0] + 2, y + 4);
+    doc.text(String(c.total_students), colX[1] + 2, y + 4);
+    doc.text(String(c.present), colX[2] + 2, y + 4);
+    doc.text(String(c.absent), colX[3] + 2, y + 4);
+    doc.text(String(c.unmarked), colX[4] + 2, y + 4);
     y += RH;
     gTot += c.total_students; gPre += c.present; gAbs += c.absent;
   });
@@ -296,8 +303,9 @@ export default function AttendanceSection() {
       setLoading(false);
       return;
     }
+    const controller = new AbortController();
     setLoading(true);
-    api.get('/students/', { params: { class_id: classId, limit: 2000 } })
+    api.get('/students/', { params: { class_id: classId, limit: 2000 }, signal: controller.signal })
       .then(function (res: any) {
         var list = (res.data.results || res.data).map(function (s: any) { return { id: s.id, name: s.name, roll: s.roll || '' }; });
         list.sort(function (a: any, b: any) { return String(a.roll || '').localeCompare(String(b.roll || ''), undefined, { numeric: true }); });
@@ -306,21 +314,30 @@ export default function AttendanceSection() {
         setStudents(list);
         setStudentTotal(total);
       })
-      .catch(function () { toast('Failed to load students', 'error'); })
-      .finally(function () { setLoading(false); });
+      .catch(function (err: any) {
+        if (err?.name === 'CanceledError' || err?.name === 'AbortError') return;
+        toast('Failed to load students', 'error');
+      })
+      .finally(function () { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [classId]);
 
   /* load existing attendance for daily marking */
   useEffect(function () {
     if (!classId || !date || tab !== 'daily') return;
-    api.get('/attendance/', { params: { class_id: classId, date: date } })
+    const controller = new AbortController();
+    api.get('/attendance/', { params: { class_id: classId, date: date }, signal: controller.signal })
       .then(function (res: any) {
         var data = res.data.results || res.data;
         var map: Record<string, StatusType> = {};
         data.forEach(function (r: any) { if (r.status === 'present' || r.status === 'absent') map[r.student] = r.status; });
         setRecords(map);
       })
-      .catch(function () { setRecords({}); });
+      .catch(function (err: any) {
+        if (err?.name === 'CanceledError' || err?.name === 'AbortError') return;
+        setRecords({});
+      });
+    return () => controller.abort();
   }, [classId, date, tab]);
 
   // Stable callbacks so memoized rows don't re-render on every keystroke.

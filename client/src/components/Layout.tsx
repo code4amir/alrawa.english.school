@@ -209,7 +209,7 @@ const Layout = ({ children }: LayoutProps) => {
       <main className="flex-1 overflow-x-hidden relative">
         <div
           key={activeMode || location.pathname}
-          className="p-4 md:p-6 max-w-7xl mx-auto w-full animate-fade-in"
+          className="p-4 pb-24 sm:pb-6 md:p-6 max-w-7xl mx-auto w-full animate-fade-in"
         >
           {children}
         </div>

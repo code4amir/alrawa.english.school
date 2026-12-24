@@ -273,6 +273,24 @@ const UserManagement: React.FC = () => {
                     <td className="px-4 py-3 text-right">
                       {isSelf ? (
                         <span className="text-[10px] text-school-muted">—</span>
+                      ) : confirmDelete === u.id ? (
+                        <div className="flex items-center justify-end gap-2">
+                          <span className="text-[10px] text-rose-600 flex items-center gap-1">
+                            <AlertTriangle size={12} /> Delete?
+                          </span>
+                          <button
+                            onClick={() => handleDelete(u.id)}
+                            className="text-[10px] font-bold text-white bg-rose-500 hover:bg-rose-600 px-2 py-1 rounded-lg transition-colors"
+                          >
+                            Yes
+                          </button>
+                          <button
+                            onClick={() => setConfirmDelete(null)}
+                            className="text-[10px] font-bold text-gray-500 hover:text-gray-700 px-2 py-1 rounded-lg transition-colors"
+                          >
+                            No
+                          </button>
+                        </div>
                       ) : isPending ? (
                         <div className="flex items-center justify-end gap-2">
                           <button
@@ -309,24 +327,6 @@ const UserManagement: React.FC = () => {
                               ))}
                             </div>
                           </div>
-                        </div>
-                      ) : confirmDelete === u.id ? (
-                        <div className="flex items-center justify-end gap-2">
-                          <span className="text-[10px] text-rose-600 flex items-center gap-1">
-                            <AlertTriangle size={12} /> Delete?
-                          </span>
-                          <button
-                            onClick={() => handleDelete(u.id)}
-                            className="text-[10px] font-bold text-white bg-rose-500 hover:bg-rose-600 px-2 py-1 rounded-lg transition-colors"
-                          >
-                            Yes
-                          </button>
-                          <button
-                            onClick={() => setConfirmDelete(null)}
-                            className="text-[10px] font-bold text-gray-500 hover:text-gray-700 px-2 py-1 rounded-lg transition-colors"
-                          >
-                            No
-                          </button>
                         </div>
                       ) : (
                         <button

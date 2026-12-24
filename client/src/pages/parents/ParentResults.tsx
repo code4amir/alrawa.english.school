@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../store';
 import Toast, { toast } from '../../components/Toast';
 import ParentLayout from './ParentLayout';
+import StudentSelector from '../../components/StudentSelector';
 import { ChevronLeft, BarChart3 } from 'lucide-react';
 import { TERM_NAMES } from '../../lib/config';
 
@@ -21,17 +22,23 @@ export default function ParentResults() {
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSession, setSelectedSession] = useState('');
+  const [allSessions, setAllSessions] = useState<string[]>([]);
 
   useEffect(() => {
     if (!studentId) return;
     setLoading(true);
     api.get(`/parents/results/${studentId}/`, { params: { session: selectedSession || undefined } })
-      .then((res) => setResults(res.data))
+      .then((res) => {
+        setResults(res.data);
+        if (!selectedSession) {
+          setAllSessions([...new Set((res.data as Result[]).map((r) => r.session))]);
+        }
+      })
       .catch(() => toast('Failed to load results', 'error'))
       .finally(() => setLoading(false));
   }, [studentId, selectedSession]);
 
-  const sessions = [...new Set(results.map((r) => r.session))];
+  const sessions = allSessions.length > 0 ? allSessions : [...new Set(results.map((r) => r.session))];
 
   return (
     <ParentLayout>
@@ -118,37 +125,5 @@ export default function ParentResults() {
         </>
       )}
     </ParentLayout>
-  );
-}
-
-function StudentSelector({ onSelect }: { onSelect: (id: string) => void }) {
-  const [students, setStudents] = useState<Array<{ id: string; name: string; className: string }>>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    api.get('/parents/my-students/')
-      .then((res) => setStudents(res.data))
-      .catch(() => toast('Failed to load students', 'error'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  return (
-    <div className="space-y-3">
-      <h2 className="font-serif text-lg text-school-primary">Select a student</h2>
-      {loading ? (
-        <div className="text-school-muted">Loading...</div>
-      ) : (
-        students.map((s) => (
-          <button
-            key={s.id}
-            onClick={() => onSelect(s.id)}
-            className="w-full bg-white rounded-xl border border-school-border p-4 text-left card-shadow hover:shadow-md transition-shadow"
-          >
-            <p className="font-bold text-school-primary">{s.name}</p>
-            <p className="text-xs text-school-muted">{s.className}</p>
-          </button>
-        ))
-      )}
-    </div>
   );
 }

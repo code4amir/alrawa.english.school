@@ -170,7 +170,7 @@ class StudentFeesView(APIView):
             return Response({'error': 'Student not found'}, status=404)
 
         try:
-            student = Student.objects.get(id=student_id)
+            student = Student.objects.get(id=student_id, deleted_at__isnull=True)
         except (Student.DoesNotExist, ValidationError):
             return Response({'error': 'Student not found'}, status=404)
 
@@ -231,12 +231,16 @@ class StudentPaymentsView(APIView):
         if student_id not in parent_student_ids:
             return Response({'error': 'Student not found'}, status=404)
 
+        if not Student.objects.filter(id=student_id, deleted_at__isnull=True).exists():
+            return Response({'error': 'Student not found'}, status=404)
+
         txns = (
             Transaction.objects.filter(
                 student_id=student_id,
                 transaction_type='INCOME',
+                reversal_of_id__isnull=True,
             )
-            .select_related('source_account')
+            .select_related('destination_account')
             .order_by('-transaction_date', '-entry_date')
         )
         method_map = {
@@ -257,8 +261,8 @@ class StudentPaymentsView(APIView):
         payments = []
         for t in txns:
             method = 'Cash'
-            if t.source_account:
-                method = method_map.get(t.source_account.name, t.source_account.display_name or t.source_account.name)
+            if t.destination_account:
+                method = method_map.get(t.destination_account.name, t.destination_account.display_name or t.destination_account.name)
             # Group by fee: one line per fee, months merged into periods.
             breakdown = []
             for label in {(
@@ -590,7 +594,7 @@ class ParentLinkView(APIView):
         except (User.DoesNotExist, ValidationError):
             return Response({'error': 'Parent not found'}, status=404)
         try:
-            student = Student.objects.get(id=student_id)
+            student = Student.objects.get(id=student_id, deleted_at__isnull=True)
         except (Student.DoesNotExist, ValidationError):
             return Response({'error': 'Student not found'}, status=404)
         if student.deleted_at is not None:

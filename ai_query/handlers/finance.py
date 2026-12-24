@@ -205,23 +205,45 @@ def ledger_query_handler(user, account_name="", date_from=None, date_to=None):
 )
 def fee_collected_handler(user, class_name=None, month=None):
     from finance.models import Transaction
-    from core.models import AcademicYear
-    yr = AcademicYear.objects.filter(is_active=True).first()
-    fy = yr.name if yr else str(date.today().year)
-    qs = Transaction.objects.filter(transaction_type='INCOME', is_cancelled=False, fiscal_year=fy, category__icontains='fee')
+    from finance.views.base import _fiscal_year_from_date
+    from django.db.models import Sum, Count
+    from django.db.models.functions import TruncMonth
+    fy = _fiscal_year_from_date(date.today())
+    qs = Transaction.objects.filter(
+        transaction_type='INCOME',
+        is_cancelled=False,
+        reversal_of_id__isnull=True,
+        fiscal_year=fy,
+        category__icontains='fee',
+    )
     if class_name:
         from core.models import SchoolClass
         cls = SchoolClass.objects.filter(name__iexact=class_name).first()
         if cls:
-            qs = qs.filter(school_class=cls)
+            qs = qs.filter(student__school_class=cls)
         else:
             return {"type": "summary", "explanation": f"No class found with name '{class_name}'", "data": [], "columns": []}
     if month:
-        qs = qs.filter(transaction_date__startswith=month)
-    from django.db.models import Sum, Count
-    agg = qs.values('transaction_date__startswith').annotate(total=Sum('amount'), cnt=Count('id')).order_by('-transaction_date__startswith')[:24]
-    data = [{"Month": str(a['transaction_date__startswith'])[:7], "Amount": str(a['total']), "Count": str(a['cnt'])} for a in agg]
-    return {"type": "table", "explanation": f"Fee collection for {fy}" + (f" — {class_name}" if class_name else ""), "data": data, "columns": ["Month", "Amount", "Count"]}
+        try:
+            year_str, month_str = month.split('-')[:2]
+            qs = qs.filter(transaction_date__year=int(year_str), transaction_date__month=int(month_str))
+        except (ValueError, AttributeError):
+            return {"type": "summary", "explanation": f"Invalid month format '{month}'. Expected YYYY-MM.", "data": [], "columns": []}
+    agg = (
+        qs.annotate(month_bucket=TruncMonth('transaction_date'))
+        .values('month_bucket')
+        .annotate(total=Sum('amount'), cnt=Count('id'))
+        .order_by('-month_bucket')[:24]
+    )
+    data = [
+        {
+            "Month": a['month_bucket'].strftime('%Y-%m') if a['month_bucket'] else '',
+            "Amount": str(a['total']),
+            "Count": str(a['cnt']),
+        }
+        for a in agg
+    ]
+    return {"type": "table", "explanation": f"Fee collection for FY {fy}" + (f" — {class_name}" if class_name else ""), "data": data, "columns": ["Month", "Amount", "Count"]}
 
 
 @ai_function(
@@ -237,16 +259,20 @@ def fee_collected_handler(user, class_name=None, month=None):
 )
 def balances_handler(user, **kwargs):
     from finance.models import BankAccount, AccountBalance
-    from core.models import AcademicYear
+    from finance.views.base import _fiscal_year_from_date
     from decimal import Decimal
-    acs = AcademicYear.objects.filter(is_active=True).first()
-    year = acs.name if acs else ''
+    fy = _fiscal_year_from_date(date.today())
     accounts = BankAccount.objects.filter(is_active=True)
     data = []
     for acct in accounts:
-        bal = AccountBalance.objects.filter(
-            account=acct, fiscal_year=year,
-        ).order_by('-fiscal_year', '-month').first()
+        bal = (
+            AccountBalance.objects.filter(account=acct, fiscal_year=fy)
+            .order_by('-month')
+            .first()
+            or AccountBalance.objects.filter(account=acct)
+            .order_by('-fiscal_year', '-month')
+            .first()
+        )
         closing = bal.closing_balance if bal else Decimal('0')
         data.append({
             "Account": acct.display_name or acct.name,

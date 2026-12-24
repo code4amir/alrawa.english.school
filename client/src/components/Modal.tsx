@@ -25,7 +25,7 @@ export default function Modal({ open, onClose, title, children, className = '' }
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div ref={trapRef} onClick={e => e.stopPropagation()}
+      <div ref={trapRef} role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}
         className={`bg-white rounded-2xl w-full max-w-md mx-4 shadow-xl max-h-[85vh] flex flex-col ${className}`}>
         {title && (
           <div className="flex items-center justify-between p-4 border-b border-school-border shrink-0">

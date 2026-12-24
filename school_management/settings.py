@@ -110,7 +110,14 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
@@ -254,8 +261,10 @@ CORS_ALLOWED_ORIGINS = [
     get_origin(FRONTEND_URL),
 ]
 if os.environ.get('CORS_ORIGINS'):
-    for o in os.environ.get('CORS_ORIGINS').split(','):
-        CORS_ALLOWED_ORIGINS.append(get_origin(o))
+    for o in os.environ.get('CORS_ORIGINS', '').split(','):
+        o = o.strip()
+        if o:
+            CORS_ALLOWED_ORIGINS.append(get_origin(o))
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -263,8 +272,10 @@ CSRF_TRUSTED_ORIGINS = [
     get_origin(FRONTEND_URL),
 ]
 if os.environ.get('CORS_ORIGINS'):
-    for o in os.environ.get('CORS_ORIGINS').split(','):
-        CSRF_TRUSTED_ORIGINS.append(get_origin(o))
+    for o in os.environ.get('CORS_ORIGINS', '').split(','):
+        o = o.strip()
+        if o:
+            CSRF_TRUSTED_ORIGINS.append(get_origin(o))
 # The SPA lives on a different origin from the API (GH Pages vs ares), so the
 # csrftoken cookie must be SameSite=None in prod (like the JWT auth cookies) and
 # the token itself is echoed by the SPA via the X-CSRFToken header.
@@ -289,6 +300,7 @@ VAPID_CLAIM_EMAIL = os.environ.get('VAPID_CLAIM_EMAIL', 'admin@alrawa.edu')
 
 # ── Production Security Headers ──
 if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True

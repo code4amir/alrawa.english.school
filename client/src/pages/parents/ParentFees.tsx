@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../store';
 import Toast, { toast } from '../../components/Toast';
 import ParentLayout from './ParentLayout';
+import StudentSelector from '../../components/StudentSelector';
 import { ChevronLeft, Wallet, Receipt, Download } from 'lucide-react';
 // Click-time import (FinanceSection pattern): parentReceiptPdf statically
 // pulls jspdf + financeReportPdf, so it must not sit in this route's
@@ -87,16 +88,16 @@ export default function ParentFees() {
                 <div className="grid grid-cols-3 gap-3 mt-4">
                   <div>
                     <p className="text-xs text-white/70">Total Due</p>
-                    <p className="text-xl font-bold">${parseFloat(data.totalDue).toFixed(2)}</p>
+                    <p className="text-xl font-bold">৳{parseFloat(data.totalDue).toFixed(2)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-white/70">Total Paid</p>
-                    <p className="text-xl font-bold">${parseFloat(data.totalPaid).toFixed(2)}</p>
+                    <p className="text-xl font-bold">৳{parseFloat(data.totalPaid).toFixed(2)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-white/70">Balance</p>
                     <p className={`text-xl font-bold ${balance > 0 ? 'text-red-200' : 'text-green-200'}`}>
-                      ${balance.toFixed(2)}
+                      ৳{balance.toFixed(2)}
                     </p>
                   </div>
                 </div>
@@ -113,7 +114,7 @@ export default function ParentFees() {
                         <p className="font-semibold text-sm text-school-primary">{s.category}</p>
                         <p className="text-[11px] text-school-muted">{s.frequency}</p>
                       </div>
-                      <span className="font-bold text-school-primary">${parseFloat(s.amount).toFixed(2)}</span>
+                      <span className="font-bold text-school-primary">৳{parseFloat(s.amount).toFixed(2)}</span>
                     </div>
                   ))}
                 </div>
@@ -126,7 +127,7 @@ export default function ParentFees() {
                   </h3>
                   {activePayments.length > 0 && (
                     <span className="text-xs text-school-muted">
-                      Total collected: <b>${totalCollected.toFixed(2)}</b>
+                      Total collected: <b>৳{totalCollected.toFixed(2)}</b>
                     </span>
                   )}
                 </div>
@@ -142,7 +143,7 @@ export default function ParentFees() {
                         </p>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
-                        <span className="font-bold text-emerald-600">${Number(p.amount).toFixed(2)}</span>
+                        <span className="font-bold text-emerald-600">৳{Number(p.amount).toFixed(2)}</span>
                         <button
                           onClick={async () => {
                             if (!studentInfo) return;
@@ -167,37 +168,5 @@ export default function ParentFees() {
         </>
       )}
     </ParentLayout>
-  );
-}
-
-function StudentSelector({ onSelect }: { onSelect: (id: string) => void }) {
-  const [students, setStudents] = useState<Array<{ id: string; name: string; className: string }>>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    api.get('/parents/my-students/')
-      .then((res) => setStudents(res.data))
-      .catch(() => toast('Failed to load students', 'error'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  return (
-    <div className="space-y-3">
-      <h2 className="font-serif text-lg text-school-primary">Select a student</h2>
-      {loading ? (
-        <div className="text-school-muted">Loading...</div>
-      ) : (
-        students.map((s) => (
-          <button
-            key={s.id}
-            onClick={() => onSelect(s.id)}
-            className="w-full bg-white rounded-xl border border-school-border p-4 text-left card-shadow hover:shadow-md transition-shadow"
-          >
-            <p className="font-bold text-school-primary">{s.name}</p>
-            <p className="text-xs text-school-muted">{s.className}</p>
-          </button>
-        ))
-      )}
-    </div>
   );
 }

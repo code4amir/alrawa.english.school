@@ -171,7 +171,15 @@ export default function ParentDashboard() {
         {students.map((s) => (
           <div
             key={s.id}
+            role="button"
+            tabIndex={0}
             onClick={() => navigate(`/parent/attendance/${s.id}`)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                navigate(`/parent/attendance/${s.id}`);
+              }
+            }}
             className="bg-white rounded-xl border border-school-border p-4 card-shadow hover:shadow-md transition-shadow cursor-pointer"
           >
             <div className="flex items-center gap-4">

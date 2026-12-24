@@ -53,7 +53,8 @@ class PhotoHandleMixin:
 
     def perform_update(self, serializer):
         instance = self.get_object()
-        self._handle_photo(instance, self.request.data.get('photo'))
+        if 'photo' in self.request.data:
+            self._handle_photo(instance, self.request.data.get('photo'))
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -71,7 +72,7 @@ class PhotoHandleMixin:
         if not photo_data:
             if instance.photo_path:
                 delete_photo(instance.photo_path)
-                instance.photo_path = None
+                instance.photo_path = ''
                 instance.save(update_fields=['photo_path'])
             return
         if photo_data.startswith('http'):

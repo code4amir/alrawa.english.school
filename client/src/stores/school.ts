@@ -87,6 +87,14 @@ interface SchoolState {
   fetchExpenseCategories: () => Promise<void>;
   invalidateCache: (key: string) => void;
   invalidatePattern: (prefix: string) => void;
+
+  fetchTodayQuiz: () => Promise<any>;
+  fetchTodayRiddle: () => Promise<any>;
+  fetchTodayTips: () => Promise<any[]>;
+  fetchActiveChallenge: () => Promise<any[]>;
+  fetchMyStreak: () => Promise<any>;
+  fetchMoodHistory: (days?: number) => Promise<any[]>;
+  fetchLessonPlans: (dateStr?: string) => Promise<any[]>;
 }
 
 export const useSchoolStore = create<SchoolState>((set, get) => ({
@@ -137,13 +145,13 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     if (now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     try {
       const res = await dedupedFetch(key, () => api.get('/dashboard-summary/'));
-      set({ _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
-      set({
+      set((s) => ({
         studentTotal: res.data.studentCount,
         teacherTotal: res.data.teacherCount,
         staffTotal: res.data.staffCount,
         bookTotal: res.data.bookCount,
-      });
+        _fetchedAt: { ...s._fetchedAt, [key]: Date.now() },
+      }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store] fetchDashboardCounts failed", e); }
   },
 
@@ -161,34 +169,36 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
       const res = await dedupedFetch(key, () => api.get('/bootstrap/'));
       const d = res.data || {};
       const stamp = Date.now();
-      const patch: Record<string, any> = {
-        _fetchedAt: {
-          ...get()._fetchedAt,
-          [key]: stamp,
-          dashboardCounts: stamp,
-          academicYears: stamp,
-          settings: stamp,
-          expenseCategories: stamp,
-        },
-      };
-      if (d.counts && typeof d.counts === 'object') {
-        patch.studentTotal = d.counts.students ?? get().studentTotal;
-        patch.teacherTotal = d.counts.teachers ?? get().teacherTotal;
-        patch.staffTotal = d.counts.staff ?? get().staffTotal;
-        patch.bookTotal = d.counts.books ?? get().bookTotal;
-      }
-      if (Array.isArray(d.classes)) patch.classes = d.classes;
-      if (Array.isArray(d.academicYears)) patch.academicYears = d.academicYears;
-      if (d.settings && typeof d.settings === 'object') {
-        patch.settings = { ...get().settings, ...d.settings };
-      }
-      if (Array.isArray(d.expenseCategories)) {
-        const names = d.expenseCategories
-          .map((c: any) => (typeof c === 'string' ? c : c?.name))
-          .filter(Boolean);
-        patch.expenseCategories = names;
-      }
-      set(patch);
+      set((s) => {
+        const patch: Record<string, any> = {
+          _fetchedAt: {
+            ...s._fetchedAt,
+            [key]: stamp,
+            dashboardCounts: stamp,
+            academicYears: stamp,
+            settings: stamp,
+            expenseCategories: stamp,
+          },
+        };
+        if (d.counts && typeof d.counts === 'object') {
+          patch.studentTotal = d.counts.students ?? s.studentTotal;
+          patch.teacherTotal = d.counts.teachers ?? s.teacherTotal;
+          patch.staffTotal = d.counts.staff ?? s.staffTotal;
+          patch.bookTotal = d.counts.books ?? s.bookTotal;
+        }
+        if (Array.isArray(d.classes)) patch.classes = d.classes;
+        if (Array.isArray(d.academicYears)) patch.academicYears = d.academicYears;
+        if (d.settings && typeof d.settings === 'object') {
+          patch.settings = { ...s.settings, ...d.settings };
+        }
+        if (Array.isArray(d.expenseCategories)) {
+          const names = d.expenseCategories
+            .map((c: any) => (typeof c === 'string' ? c : c?.name))
+            .filter(Boolean);
+          patch.expenseCategories = names;
+        }
+        return patch;
+      });
     } catch (e) {
       if (import.meta.env.DEV) console.warn('[store] fetchBootstrap failed, falling back', e);
       await Promise.all([get().fetchDashboardCounts(), get().fetchClasses()]);
@@ -203,7 +213,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     set((s) => ({ loading: { ...s.loading, classes: true }, loadError: { ...s.loadError, classes: false } }));
     try {
       const res = await dedupedFetch(key, () => api.get('/classes/'));
-      set({ classes: res.data.results || res.data.data || res.data, lastFetched: Date.now(), _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({ classes: res.data.results || res.data.data || res.data, lastFetched: Date.now(), _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
     } catch (e) {
       if (import.meta.env.DEV) console.warn("[store]", e);
       set((s) => ({ loadError: { ...s.loadError, classes: true } }));
@@ -238,14 +248,14 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
         // class filter re-renders empty and the dashboard total is lost.
         const byId = new Map(get().students.map((s: any) => [String(s.id), s]));
         for (const s of normalized) byId.set(String((s as any).id), s);
-        set({
+        set((s) => ({
           students: [...byId.values()],
           lastFetched: Date.now(),
-          _fetchedAt: { ...get()._fetchedAt, [paramKey]: Date.now() },
-        });
+          _fetchedAt: { ...s._fetchedAt, [paramKey]: Date.now() },
+        }));
         return;
       }
-      set({
+      set((s) => ({
         students: normalized,
         // Only an UNFILTERED fetch (no params) reflects the school-wide total.
         // Class-filtered fetches (e.g. visiting a class in the ID Card section)
@@ -253,8 +263,8 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
         // single-class count.
         studentTotal: res.data.count ?? res.data.total ?? 0,
         lastFetched: Date.now(),
-        _fetchedAt: { ...get()._fetchedAt, students: Date.now() },
-      });
+        _fetchedAt: { ...s._fetchedAt, students: Date.now() },
+      }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
     finally { set((s) => ({ loading: { ...s.loading, students: false } })); }
   },
@@ -264,12 +274,12 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     set((s) => ({ loading: { ...s.loading, teachers: true }, loadError: { ...s.loadError, teachers: false } }));
     try {
       const res = await api.get('/teachers/', { params: { limit: '2000', ...params } });
-      set({
+      set((s) => ({
         teachers: res.data.results || res.data.data || res.data,
         teacherTotal: res.data.count ?? res.data.total ?? 0,
         lastFetched: Date.now(),
-        ...(!hasParams ? { _fetchedAt: { ...get()._fetchedAt, teachers: Date.now() } } : {})
-      });
+        ...(!hasParams ? { _fetchedAt: { ...s._fetchedAt, teachers: Date.now() } } : {})
+      }));
     } catch (e) {
       if (import.meta.env.DEV) console.warn("[store]", e);
       set((s) => ({ loadError: { ...s.loadError, teachers: true } }));
@@ -282,12 +292,12 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     set((s) => ({ loading: { ...s.loading, staff: true } }));
     try {
       const res = await api.get('/staff/', { params: { limit: '2000', ...params } });
-      set({
+      set((s) => ({
         staff: res.data.results || res.data.data || res.data,
         staffTotal: res.data.count ?? res.data.total ?? 0,
         lastFetched: Date.now(),
-        ...(!hasParams ? { _fetchedAt: { ...get()._fetchedAt, staff: Date.now() } } : {})
-      });
+        ...(!hasParams ? { _fetchedAt: { ...s._fetchedAt, staff: Date.now() } } : {})
+      }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
     finally { set((s) => ({ loading: { ...s.loading, staff: false } })); }
   },
@@ -312,7 +322,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
         next = res.data.next ?? null;
         offset += 50;
       }
-      set({ books: all, bookTotal: total, lastFetched: Date.now(), ...(!hasParams ? { _fetchedAt: { ...get()._fetchedAt, books: Date.now() } } : {}) });
+      set((s) => ({ books: all, bookTotal: total, lastFetched: Date.now(), ...(!hasParams ? { _fetchedAt: { ...s._fetchedAt, books: Date.now() } } : {}) }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
     finally { set((s) => ({ loading: { ...s.loading, books: false } })); }
   },
@@ -326,7 +336,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     if (get().subjects.length > 0 && get().subjects[0]?.classId === classId && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     try {
       const res = await dedupedFetch(key, () => api.get(`/classes/${classId}/subjects/`));
-      set({ subjects: res.data.results || res.data.data || res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({ subjects: res.data.results || res.data.data || res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
   fetchFinance: async (force?: boolean) => {
@@ -334,13 +344,14 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     const now = Date.now();
     if (!force && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     set((s) => ({ loading: { ...s.loading, finance: true } }));
-    try { const res = await dedupedFetch(key, () => api.get('/finance/balances/')); set({ balances: res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } }); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
+    try { const res = await dedupedFetch(key, () => api.get('/finance/balances/')); set((s) => ({ balances: res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } })); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
     finally { set((s) => ({ loading: { ...s.loading, finance: false } })); }
   },
   fetchTransactions: async (params?: Record<string, string>) => {
     const key = 'transactions';
+    const hasParams = Boolean(params && Object.keys(params).length > 0);
     const now = Date.now();
-    if (!params && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
+    if (!hasParams && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     set((s) => ({ loading: { ...s.loading, transactions: true } }));
     try {
       // DRF paginates at 50/page — accumulate ALL pages: income/expense/
@@ -370,7 +381,11 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
           offset += 50;
         }
       }
-      set({ transactions: all, transactionTotal: total || all.length, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({
+        transactions: all,
+        transactionTotal: total || all.length,
+        ...(!hasParams ? { _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } } : {}),
+      }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
     finally { set((s) => ({ loading: { ...s.loading, transactions: false } })); }
   },
@@ -381,7 +396,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     if (!force && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     try {
       const res = await dedupedFetch(key, () => api.get('/finance/dashboard-summary/', { params: { fiscalYear } }));
-      set({ dashboardSummary: res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({ dashboardSummary: res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
 
@@ -389,7 +404,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     const key = 'feeSchedules';
     const now = Date.now();
     if (!force && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
-    try { const res = await dedupedFetch(key, () => api.get('/finance/fee-schedules/')); set({ feeSchedules: (res.data?.results || res.data || []), _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } }); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
+    try { const res = await dedupedFetch(key, () => api.get('/finance/fee-schedules/')); set((s) => ({ feeSchedules: (res.data?.results || res.data || []), _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } })); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
   fetchOpeningBalances: async (year) => {
     const key = `openingBalances_${year || ''}`;
@@ -403,9 +418,9 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
         const map: Record<string, number> = {};
         ACCOUNT_IDS.forEach(id => { map[id] = 0; });
         rows.forEach((r: any) => { const name = r.account?.name || r.account; if (name) map[name] = Number(r.amount) || 0; });
-        set({ openingBalances: map, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+        set((s) => ({ openingBalances: map, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
       } else {
-        set({ openingBalances: rows, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+        set((s) => ({ openingBalances: rows, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
       }
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
@@ -423,7 +438,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     if (now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     try {
       const res = await dedupedFetch(key, () => api.get('/finance/opening-balances/history/', { params: year ? { fiscal_year: year } : undefined }));
-      set({ openingBalancesHistory: res.data.results || res.data.data || res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({ openingBalancesHistory: res.data.results || res.data.data || res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
   revertOpeningBalance: async (historyId) => {
@@ -445,7 +460,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     const key = 'settings';
     const now = Date.now();
     if (now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
-    try { const res = await dedupedFetch(key, () => api.get('/settings/')); set({ settings: res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } }); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
+    try { const res = await dedupedFetch(key, () => api.get('/settings/')); set((s) => ({ settings: res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } })); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
   updateSettings: async (data) => {
     const res = await api.put('/settings/', data);
@@ -498,7 +513,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     set((s) => ({ loading: { ...s.loading, academicYears: true } }));
     try {
       const res = await dedupedFetch(key, () => api.get('/academic-years/'));
-      set({ academicYears: res.data.results || res.data.data || res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({ academicYears: res.data.results || res.data.data || res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
     finally { set((s) => ({ loading: { ...s.loading, academicYears: false } })); }
   },
@@ -508,7 +523,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     if (!force && get().serviceTypes.length > 0 && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     try {
       const res = await dedupedFetch(key, () => api.get('/service-types/'));
-      set({ serviceTypes: res.data.results || res.data.data || res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({ serviceTypes: res.data.results || res.data.data || res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
   fetchClassResults: async (classId: string, session: string, term?: string) => {
@@ -538,7 +553,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     if (now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     try {
       const res = await dedupedFetch(key, () => api.get('/result-locks/', { params: { session } }));
-      set({ resultLocks: res.data.results || res.data.data || res.data, _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } });
+      set((s) => ({ resultLocks: res.data.results || res.data.data || res.data, _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } }));
     } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
   },
   lockResults: async (classId: string, session: string, term: string) => {
@@ -561,7 +576,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     const now = Date.now();
     if (get().expenseCategories.length > 0 && now - (get()._fetchedAt[key] || 0) < CACHE_TTL) return;
     set((s) => ({ loading: { ...s.loading, expenseCategories: true } }));
-    try { const res = await dedupedFetch(key, () => api.get('/categories/?type=EXPENSE')); set({ expenseCategories: (res.data?.results || res.data || []).map((c: { name: string }) => c.name), _fetchedAt: { ...get()._fetchedAt, [key]: Date.now() } }); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
+    try { const res = await dedupedFetch(key, () => api.get('/categories/?type=EXPENSE')); set((s) => ({ expenseCategories: (res.data?.results || res.data || []).map((c: { name: string }) => c.name), _fetchedAt: { ...s._fetchedAt, [key]: Date.now() } })); } catch (e) { if (import.meta.env.DEV) console.warn("[store]", e); }
     finally { set((s) => ({ loading: { ...s.loading, expenseCategories: false } })); }
   },
 

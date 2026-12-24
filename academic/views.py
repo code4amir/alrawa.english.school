@@ -70,9 +70,10 @@ def period_settings(request):
     )
 
     if request.method == 'PUT':
+        import json
         serializer = PeriodSettingSerializer(data=request.data, many=True)
         if serializer.is_valid():
-            setting.value = serializer.data
+            setting.value = json.dumps(serializer.data)
             setting.save()
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)

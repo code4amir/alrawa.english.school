@@ -57,7 +57,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
     (response) => response,
     async (error) => {
       const config = error.config;
-      if (error.response?.status === 401 && !config._retry) {
+      const url = config?.url || '';
+      const isAuthEndpoint = url.includes('/auth/login/') || url.includes('/auth/refresh/');
+      if (error.response?.status === 401 && !config._retry && !isAuthEndpoint) {
         config._retry = true;
 
         if (!refreshing) {

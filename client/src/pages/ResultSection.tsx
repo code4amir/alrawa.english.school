@@ -29,7 +29,10 @@ const ResultSection = () => {
   const visibleTabs = useMemo(() => TABS.filter((t) => !t.roles || (role && t.roles.includes(role))), [role]);
   const [activeTab, setActiveTab] = useState<Tab>('subject');
   useEffect(() => { document.title = 'Results - AL RAWA English School'; }, []);
-  useEffect(() => { useUIStore.getState().registerSwipeBack(() => setActiveTab('subject')); }, []);
+  useEffect(() => {
+    useUIStore.getState().registerSwipeBack(() => setActiveTab('subject'));
+    return () => useUIStore.getState().registerSwipeBack(null);
+  }, []);
   useEffect(() => {
     const handler = (e: Event) => {
       const tab = (e as CustomEvent).detail as Tab;

@@ -287,11 +287,12 @@ class TransactionViewSet(AuditLogMixin, LedgerActionsMixin, PeriodClosedMixin, v
     @action(detail=False, methods=['get'])
     def dashboard_summary(self, request):
         from django.core.cache import cache
-        fy = _param(request, 'fiscal_year', 'fiscalYear') or timezone.now().year
+        default_fy = _fiscal_year_from_date(timezone.now().date())
+        fy = _param(request, 'fiscal_year', 'fiscalYear') or default_fy
         try:
             fy = int(fy)
         except ValueError:
-            fy = timezone.now().year
+            fy = default_fy
 
         cache_key = f'finance_dashboard_{fy}'
         data = cache.get(cache_key)

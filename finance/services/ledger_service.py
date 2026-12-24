@@ -34,6 +34,7 @@ class LedgerService:
             pass
         prior_agg = Transaction.objects.filter(
             self.account_filter,
+            fiscal_year=fy,
             is_cancelled=False,
             reversal_of_id__isnull=True,
             transaction_date__lt=self.date_from,

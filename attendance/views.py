@@ -23,7 +23,7 @@ from students.models import Student
 from core.models import SchoolClass
 from accounts.permissions import require_permission, is_admin_or_superuser, can_manage_students
 from core.audit import log_audit
-from parents.services import notify_parents_of_student
+from parents.services import notify_parents_of_students
 
 
 WEEKEND_DAYS_DEFAULT = '4,5'
@@ -81,17 +81,22 @@ class AttendanceViewSet(viewsets.GenericViewSet):
                 {'error': 'class_id and date query params are required'},
                 status=400,
             )
-        # Parent role: verify linked student is in this class
+        # Parent role: verify linked student is in this class and scope to own children
+        parent_student_ids = None
         if request.user.is_authenticated and request.user.role == 'parent':
             parent_student_ids = set(
                 request.user.parent_links.values_list('student_id', flat=True)
             )
             has_linked_student = Student.objects.filter(
-                id__in=parent_student_ids, school_class_id=class_id
+                id__in=parent_student_ids,
+                school_class_id=class_id,
+                deleted_at__isnull=True,
             ).exists()
             if not has_linked_student:
                 return Response({'error': 'Class not found'}, status=404)
         qs = self.get_queryset()
+        if parent_student_ids is not None:
+            qs = qs.filter(student_id__in=parent_student_ids)
         serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data)
 
@@ -171,17 +176,18 @@ class AttendanceViewSet(viewsets.GenericViewSet):
         if absent_ids:
             name_map = {
                 str(k): v for k, v in
-                Student.objects.filter(id__in=absent_ids).values_list('id', 'name')
+                Student.objects.filter(id__in=absent_ids, deleted_at__isnull=True).values_list('id', 'name')
             }
-            for sid in absent_ids:
-                sname = name_map.get(str(sid))
-                if sname:
-                    notify_parents_of_student(
-                        sid, 'attendance_marked',
-                        f'{sname} was marked absent',
-                        f'Date: {att_date}',
-                        url='/#/parent/attendance/' + str(sid),
-                    )
+            valid_absent_ids = [sid for sid in absent_ids if str(sid) in name_map]
+            if valid_absent_ids:
+                notify_parents_of_students(
+                    valid_absent_ids,
+                    'attendance_marked',
+                    'Student marked absent',
+                    f'Date: {att_date}',
+                    title_fn=lambda sid: f"{name_map[sid]} was marked absent",
+                    url_fn=lambda sid: f"/#/parent/attendance/{sid}",
+                )
 
         return Response({'status': 'ok', 'count': len(records)})
 

@@ -57,12 +57,13 @@ class FeeStatusService:
         query_end = self.fee_month_to or query_start
 
         try:
+            from django.db.models import Q
             assignments = StudentFeeAssignment.objects.filter(
+                Q(starts_at__isnull=True) | Q(starts_at__lte=query_end),
+                Q(ends_at__isnull=True) | Q(ends_at__gte=query_start),
                 student=student,
                 fee_schedule_id__in=[s.id for s in assigned_only_schedules],
                 active=True,
-                starts_at__lte=query_end,
-                ends_at__gte=query_start,
             )
             for a in assignments:
                 matching_assigned_ids.add(a.fee_schedule_id)

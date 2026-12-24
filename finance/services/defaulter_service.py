@@ -121,7 +121,10 @@ class DefaulterService:
             active=True,
         )
         if self.month_from and self.month_to:
-            assn_filter &= Q(starts_at__lte=self.month_to) & Q(ends_at__gte=self.month_from)
+            assn_filter &= (
+                (Q(starts_at__isnull=True) | Q(starts_at__lte=self.month_to)) &
+                (Q(ends_at__isnull=True) | Q(ends_at__gte=self.month_from))
+            )
         assn = StudentFeeAssignment.objects.filter(assn_filter).values_list('student_id', 'fee_schedule_id')
         return {(s, fs) for s, fs in assn}
 
@@ -135,7 +138,10 @@ class DefaulterService:
             active=True,
         )
         if self.month_from and self.month_to:
-            ya_filter &= Q(starts_at__lte=self.month_to) & Q(ends_at__gte=self.month_from)
+            ya_filter &= (
+                (Q(starts_at__isnull=True) | Q(starts_at__lte=self.month_to)) &
+                (Q(ends_at__isnull=True) | Q(ends_at__gte=self.month_from))
+            )
         return set(
             StudentFeeAssignment.objects.filter(ya_filter).values_list('student_id', 'fee_schedule_id')
         )
@@ -200,7 +206,10 @@ class DefaulterService:
                     continue
 
                 waiver_entry = waiver_map.get((sid, fs.id))
-                amt = float(_waiver_expected_amount(waiver_entry, fs.amount))
+                from datetime import date as _date
+                ref_month = self.month_to or self.month_from or _date.today().strftime('%Y-%m')
+                w = waiver_entry if _waiver_covers_month(waiver_entry, ref_month) else None
+                amt = float(_waiver_expected_amount(w, fs.amount))
                 paid_amt = paid_map.get((sid, fs.id, ''), 0)
                 if not paid_amt and tx_paid_map:
                     paid_amt = sum(
@@ -237,7 +246,10 @@ class DefaulterService:
                             y += 1
 
                 waiver_entry = waiver_map.get((sid, fs.id))
-                amt = float(_waiver_expected_amount(waiver_entry, fs.amount))
+                from datetime import date as _date
+                ref_month = self.month_to or self.month_from or _date.today().strftime('%Y-%m')
+                w = waiver_entry if _waiver_covers_month(waiver_entry, ref_month) else None
+                amt = float(_waiver_expected_amount(w, fs.amount))
                 fee_paid = 0
                 fee_due = 0
                 for month_label in months_to_check:

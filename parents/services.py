@@ -124,7 +124,36 @@ def notify_parents_of_student(student_id, event_type, title, body, url=None):
     return parents.count()
 
 
-def notify_parents_of_students(student_ids, event_type, title, body, url=None):
+def _deliver_for_parent(parent, subs, payload, vapid_claims, event_type, title, body, log_payload):
+    """Deliver push to a parent's pre-fetched subscriptions and build a NotificationLog."""
+    sent = 0
+    err = None
+    try:
+        for sub in subs:
+            if _deliver_to_sub(sub, payload, vapid_claims) == 'sent':
+                sent += 1
+        if sent > 0:
+            err = None
+        elif any(s.pk for s in subs):
+            err = 'push_failed'
+        else:
+            err = 'no_subscription'
+    except Exception as e:
+        err = str(e)
+        logger.exception('Error notifying %s: %s', parent.email, e)
+    return NotificationLog(
+        user=parent,
+        event_type=event_type,
+        title=title,
+        body=body,
+        payload=log_payload,
+        error=err,
+    )
+
+
+def notify_parents_of_students(
+    student_ids, event_type, title, body, url=None, title_fn=None, url_fn=None,
+):
     """Batched fan-out to the parents of many students.
 
     Flat query cost regardless of student count: ONE links query, ONE
@@ -153,46 +182,57 @@ def notify_parents_of_students(student_ids, event_type, title, body, url=None):
     subs_by_user = {}
     for sub in PushSubscription.objects.filter(user_id__in=parent_ids):
         subs_by_user.setdefault(str(sub.user_id), []).append(sub)
-    payload = _build_payload(title, body, url)
-    vapid_claims = _vapid_claims()
     logs = []
     count = 0
     for stu_key, pids in by_student.items():
+        stu_title = title_fn(stu_key) if title_fn else title
+        stu_url = url_fn(stu_key) if url_fn else url
+        stu_payload = _build_payload(stu_title, body, stu_url) if (title_fn or url_fn) else payload
         for pid in pids:
             parent = parents.get(str(pid))
             if parent is None:
                 continue
-            subs = subs_by_user.get(str(pid), [])
-            sent = 0
-            err = None
-            try:
-                for sub in subs:
-                    if _deliver_to_sub(sub, payload, vapid_claims) == 'sent':
-                        sent += 1
-                if sent > 0:
-                    err = None
-                # A 410-gone sub is deleted by _deliver_to_sub (pk cleared),
-                # so only surviving subs count — same as _delivery_error's
-                # re-check after notify() deleted the dead ones.
-                elif any(s.pk for s in subs):
-                    err = 'push_failed'
-                else:
-                    err = 'no_subscription'
-            except Exception as e:
-                err = str(e)
-                logger.exception('Error notifying %s: %s', parent.email, e)
-            logs.append(NotificationLog(
-                user=parent,
-                event_type=event_type,
-                title=title,
-                body=body,
-                payload={'student_id': stu_key, 'url': url},
-                error=err,
+            logs.append(_deliver_for_parent(
+                parent,
+                subs_by_user.get(str(pid), []),
+                stu_payload,
+                vapid_claims,
+                event_type,
+                stu_title,
+                body,
+                {'student_id': stu_key, 'url': stu_url},
             ))
             count += 1
     if logs:
         NotificationLog.objects.bulk_create(logs)
     return count
+
+
+def _notify_parent_queryset(parents, event_type, title, body, url, base_payload):
+    parent_list = list(parents)
+    if not parent_list:
+        return 0
+    subs_by_user = {}
+    for sub in PushSubscription.objects.filter(user_id__in=[p.id for p in parent_list]):
+        subs_by_user.setdefault(str(sub.user_id), []).append(sub)
+    payload = _build_payload(title, body, url)
+    vapid_claims = _vapid_claims()
+    logs = [
+        _deliver_for_parent(
+            parent,
+            subs_by_user.get(str(parent.id), []),
+            payload,
+            vapid_claims,
+            event_type,
+            title,
+            body,
+            base_payload,
+        )
+        for parent in parent_list
+    ]
+    if logs:
+        NotificationLog.objects.bulk_create(logs)
+    return len(logs)
 
 
 def notify_parents_of_class(class_id, event_type, title, body, url=None):
@@ -203,56 +243,18 @@ def notify_parents_of_class(class_id, event_type, title, body, url=None):
         student__school_class_id=class_id,
     ).values_list('parent_id', flat=True).distinct()
     parents = User.objects.filter(id__in=parent_ids)
-
-    count = 0
-    for parent in parents:
-        sent = 0
-        err = None
-        try:
-            sent = notify(parent, title, body, url)
-            if err is None:
-                err = _delivery_error(parent, sent)
-        except Exception as e:
-            err = str(e)
-            logger.exception('Error notifying %s: %s', parent.email, e)
-        NotificationLog.objects.create(
-            user=parent,
-            event_type=event_type,
-            title=title,
-            body=body,
-            payload={'class_id': str(class_id), 'url': url},
-            error=err,
-        )
-        count += 1
-    return count
+    return _notify_parent_queryset(
+        parents, event_type, title, body, url, {'class_id': str(class_id), 'url': url},
+    )
 
 
 def notify_all_parents(title, body, url=None, event_type='announcement'):
     from django.contrib.auth import get_user_model
     User = get_user_model()
     parents = User.objects.filter(role='parent')
-
-    count = 0
-    for parent in parents:
-        sent = 0
-        err = None
-        try:
-            sent = notify(parent, title, body, url)
-            if err is None:
-                err = _delivery_error(parent, sent)
-        except Exception as e:
-            err = str(e)
-            logger.exception('Error notifying %s: %s', parent.email, e)
-        NotificationLog.objects.create(
-            user=parent,
-            event_type=event_type,
-            title=title,
-            body=body,
-            payload={'url': url},
-            error=err,
-        )
-        count += 1
-    return count
+    return _notify_parent_queryset(
+        parents, event_type, title, body, url, {'url': url},
+    )
 
 
 MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',

@@ -59,7 +59,7 @@ export default function StudentSection() {
   const canEditStudents = canEdit || role === 'teacher';
   // Teachers act only on their assigned classes (backend enforces the same
   // via can_manage_students); admin/monitor cover every class.
-  const canManageStudent = (s: any) => canEdit && canManageClassStudents(role, teacherClasses, s.class);
+  const canManageStudent = (s: any) => canEditStudents && canManageClassStudents(role, teacherClasses, s.class);
   const canShareLink = role === 'admin' || role === 'monitor' || role === 'teacher';
 
   const [activeClass, setActiveClass] = useState<string | null>(null);

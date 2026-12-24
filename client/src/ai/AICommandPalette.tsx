@@ -71,6 +71,8 @@ const AICommandPalette = () => {
           onClick={(e) => { if (e.target === e.currentTarget) close(); }}
         >
           <motion.div
+            role="dialog"
+            aria-modal="true"
             initial={{ opacity: 0, scale: 0.96, y: -10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -10 }}

@@ -463,11 +463,16 @@ class ResultViewSet(viewsets.ModelViewSet):
                 import json
                 try:
                     published = json.loads(setting.value)
-                    allowed_terms = set()
-                    for session_terms in published.values():
-                        allowed_terms.update(str(t) for t in session_terms)
-                    if allowed_terms:
-                        qs = qs.filter(term__in=allowed_terms)
+                    from django.db.models import Q
+                    term_q = Q()
+                    if isinstance(published, dict):
+                        for sess, session_terms in published.items():
+                            if session_terms:
+                                term_q |= Q(
+                                    session=str(sess),
+                                    term__in=[str(t) for t in session_terms],
+                                )
+                    qs = qs.filter(term_q) if term_q else qs.none()
                 except (json.JSONDecodeError, TypeError):
                     qs = qs.none()  # no published terms = no results visible
             else:

@@ -156,17 +156,17 @@ class RegisterView(generics.CreateAPIView):
     def create(self, request, *args, **kwargs):
         from django.db import transaction as db_transaction
         from teachers.models import Teacher
-        with db_transaction.atomic():
-            is_first = not User.objects.select_for_update().exists()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.save()
+        with db_transaction.atomic():
+            is_first = not User.objects.select_for_update().exists()
+            user = serializer.save()
+            if is_first:
+                user.role = 'admin'
+                user.email_verified = True
+                user.save(update_fields=['role', 'email_verified'])
         linked_child = False
-        if is_first:
-            user.role = 'admin'
-            user.email_verified = True
-            user.save(update_fields=['role', 'email_verified'])
-        else:
+        if not is_first:
             existing_teacher = Teacher.objects.filter(email__iexact=user.email, user__isnull=True, deleted_at__isnull=True).first()
             if existing_teacher:
                 existing_teacher.user = user
@@ -516,12 +516,21 @@ class LinkChildView(APIView):
         from parents.models import ParentStudentLink
         import json
 
+        if request.user.role not in ('parent', 'admin'):
+            return Response(
+                {'error': 'Only parent accounts can link children.'},
+                status=403,
+            )
+
         if request.user.email:
             from core.models import SchoolSetting
             setting = SchoolSetting.objects.filter(key='blocked_parent_emails').first()
-            if setting:
-                blocked = json.loads(setting.value)
-                if request.user.email.lower() in [e.lower() for e in blocked]:
+            if setting and setting.value:
+                try:
+                    blocked = json.loads(setting.value)
+                except (json.JSONDecodeError, TypeError):
+                    blocked = []
+                if isinstance(blocked, list) and request.user.email.lower() in [str(e).lower() for e in blocked]:
                     return Response(
                         {'error': 'Your email is not authorized to link children. Contact the school.'},
                         status=403,
@@ -587,6 +596,11 @@ class UnlinkChildView(APIView):
 
     def post(self, request):
         from parents.models import ParentStudentLink
+        if request.user.role not in ('parent', 'admin'):
+            return Response(
+                {'error': 'Only parent accounts can unlink children.'},
+                status=403,
+            )
         student_id = request.data.get('studentId')
         if not student_id:
             return Response({'error': 'studentId required'}, status=400)

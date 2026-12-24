@@ -31,7 +31,7 @@ interface UIState {
   setMode: (mode: MainMode) => void;
   setIdSubMode: (sub: IdSubMode) => void;
   swipeBack: () => void;
-  registerSwipeBack: (fn: () => void) => void;
+  registerSwipeBack: (fn: (() => void) | null) => void;
 }
 
 let _swipeBackFn: (() => void) | null = null;

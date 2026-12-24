@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../store';
 import Toast, { toast } from '../../components/Toast';
 import ParentLayout from './ParentLayout';
+import StudentSelector from '../../components/StudentSelector';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface Day {
@@ -63,7 +64,11 @@ export default function ParentAttendance() {
   };
 
   if (!studentId) {
-    return <StudentSelector onSelect={(id) => navigate(`/parent/attendance/${id}`)} title="Select a student to view attendance" />;
+    return (
+      <ParentLayout>
+        <StudentSelector onSelect={(id) => navigate(`/parent/attendance/${id}`)} title="Select a student to view attendance" />
+      </ParentLayout>
+    );
   }
 
   return (
@@ -119,40 +124,6 @@ export default function ParentAttendance() {
               <span className="text-red-600">Absent: {summary.absent}</span>
             </div>
           </>
-        )}
-      </div>
-    </ParentLayout>
-  );
-}
-
-function StudentSelector({ onSelect, title }: { onSelect: (id: string) => void; title: string }) {
-  const [students, setStudents] = useState<Array<{ id: string; name: string; className: string }>>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    api.get('/parents/my-students/')
-      .then((res) => setStudents(res.data))
-      .catch(() => toast('Failed to load students', 'error'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  return (
-    <ParentLayout>
-      <div className="space-y-3">
-        <h2 className="font-serif text-lg text-school-primary">{title}</h2>
-        {loading ? (
-          <div className="text-school-muted">Loading...</div>
-        ) : (
-          students.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => onSelect(s.id)}
-              className="w-full bg-white rounded-xl border border-school-border p-4 text-left card-shadow hover:shadow-md transition-shadow"
-            >
-              <p className="font-bold text-school-primary">{s.name}</p>
-              <p className="text-xs text-school-muted">{s.className}</p>
-            </button>
-          ))
         )}
       </div>
     </ParentLayout>

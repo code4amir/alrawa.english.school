@@ -6,7 +6,7 @@ class ParentStudentSerializer(serializers.Serializer):
     studentId = serializers.CharField()
     name = serializers.CharField()
     roll = serializers.CharField()
-    className = serializers.CharField(source='school_class.name', read_only=True, allow_null=True)
+    className = serializers.CharField(read_only=True, allow_null=True, allow_blank=True)
     session = serializers.CharField()
     photoUrl = serializers.URLField(allow_null=True)
 

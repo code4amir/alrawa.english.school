@@ -257,7 +257,7 @@ function Ledger({ fmt, fetchFinance, fetchFeeSchedules, fetchDashboardSummary, r
           <tbody className="divide-y divide-school-border/50">
             <tr className="bg-school-paper/30 text-xs font-bold text-school-muted">
               <td className="px-3 py-2" colSpan={8}>Opening Balance</td>
-              <td className="px-3 py-2 text-right" colSpan={canWrite ? 4 : 3}>{fmt(openingBalance)}</td>
+              <td className="px-3 py-2 text-right" colSpan={canWrite ? 5 : 4}>{fmt(openingBalance)}</td>
             </tr>
               {data.length > 0 ? data.map((entry: any) => {
                 return (
@@ -326,12 +326,12 @@ function Ledger({ fmt, fetchFinance, fetchFeeSchedules, fetchDashboardSummary, r
               </tr>
                 );
               }) : (
-              <tr><td colSpan={canWrite ? 12 : 11} className="px-4 py-12 text-center text-sm text-school-muted italic">
+              <tr><td colSpan={canWrite ? 13 : 12} className="px-4 py-12 text-center text-sm text-school-muted italic">
                 {totalRows > 0 ? 'No entries match filters.' : 'No entries yet.'}
               </td></tr>
               )}
             <tr className="bg-school-primary/5 text-xs font-bold border-t-2 border-school-primary/20">
-              <td className="px-3 py-2.5" colSpan={7}>
+              <td className="px-3 py-2.5" colSpan={8}>
                 <span className="text-school-muted font-normal">Total Dr:</span> {fmt(totalDebit)}
                 <span className="mx-2 text-school-muted">|</span>
                 <span className="text-school-muted font-normal">Total Cr:</span> {fmt(totalCredit)}
@@ -455,7 +455,10 @@ const FinanceSection = () => {
     fetchFeeSchedules();
     fetchExpenseCategories();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { useUIStore.getState().registerSwipeBack(() => setMainTab('transactions')); }, []);
+  useEffect(() => {
+    useUIStore.getState().registerSwipeBack(() => setMainTab('transactions'));
+    return () => useUIStore.getState().registerSwipeBack(null);
+  }, []);
   // Re-fetch students when class changes (ensures student data is current)
   // Per-class results are cached in the store keyed by params + TTL, so
   // switching back to a recently-visited class reuses the merged list with
@@ -587,6 +590,11 @@ const FinanceSection = () => {
         destination = undefined; // external
         transactionType = 'EXPENSE';
       } else {
+        if (sourceAccount === transferTo) {
+          toast('Source and destination accounts must be different', 'error');
+          setLoading(false);
+          return;
+        }
         source = sourceAccount;
         destination = transferTo;
         transactionType = 'INTERNAL_TRANSFER';
@@ -918,18 +926,16 @@ const FinanceSection = () => {
                                   <td className="px-4 py-2.5 text-center">
                                     <input type="checkbox" checked={o.checked}
                                       onChange={e => {
-                                        const next = [...otherFees];
-                                        next[i].checked = e.target.checked;
-                                        setOtherFees(next);
+                                        const checked = e.target.checked;
+                                        setOtherFees(prev => prev.map((item, j) => j === i ? { ...item, checked } : item));
                                       }}
                                       className="w-4 h-4 rounded border-school-border accent-school-primary cursor-pointer" />
                                   </td>
                                   <td className="px-4 py-2.5">
                                     <input type="text" value={o.category}
                                       onChange={e => {
-                                        const next = [...otherFees];
-                                        next[i].category = e.target.value;
-                                        setOtherFees(next);
+                                        const val = e.target.value;
+                                        setOtherFees(prev => prev.map((item, j) => j === i ? { ...item, category: val } : item));
                                       }}
                                       placeholder="Other (Notebook, Accessories...)"
                                       className="w-full border border-school-border rounded-lg px-2 py-1 text-sm focus:outline-none focus:border-school-accent" />
@@ -938,9 +944,8 @@ const FinanceSection = () => {
                                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
                                     <input type="number" value={o.amount}
                                       onChange={e => {
-                                        const next = [...otherFees];
-                                        next[i].amount = e.target.value;
-                                        setOtherFees(next);
+                                        const val = e.target.value;
+                                        setOtherFees(prev => prev.map((item, j) => j === i ? { ...item, amount: val } : item));
                                       }}
                                       placeholder="0"
                                       className="w-24 border border-school-border rounded-lg px-2 py-1 text-sm text-right focus:outline-none focus:border-school-accent" />
@@ -988,7 +993,7 @@ const FinanceSection = () => {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div>
                             <label className="text-[10px] font-bold uppercase text-school-muted mb-1 block">Category</label>
-                            <select value={category} onChange={e => { setCategory(e.target.value); setSelectedStudent(''); }}
+                            <select value={category} onChange={e => setCategory(e.target.value)}
                               className="w-full border border-school-border rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-school-accent bg-white">
                               <option value="">Select...</option>
                               {[...new Set(feeSchedules.map((fs: any) => fs.category))].map(c => <option key={c} value={c}>{c}</option>)}
@@ -1049,7 +1054,7 @@ const FinanceSection = () => {
                         <input value={newCategoryName} onChange={e => setNewCategoryName(e.target.value)}
                           placeholder="New category name"
                           className="flex-1 border border-school-border rounded-lg px-3 py-1.5 text-xs" />
-                        <button onClick={async () => {
+                        <button type="button" onClick={async () => {
                           if (!newCategoryName.trim()) return;
                           try {
                             await api.post('/categories/', { type: 'EXPENSE', name: newCategoryName.trim() });
@@ -1065,7 +1070,7 @@ const FinanceSection = () => {
                         {expenseCategories.map(c => (
                           <div key={c} className="flex items-center gap-1 px-2 py-1 bg-white rounded-lg border border-school-border text-[10px]">
                             <span>{c}</span>
-                            <button onClick={async () => {
+                            <button type="button" onClick={async () => {
                               try {
                                 const res = await api.get('/categories/?type=EXPENSE');
                                 const data = res.data.results || res.data.data || res.data;
