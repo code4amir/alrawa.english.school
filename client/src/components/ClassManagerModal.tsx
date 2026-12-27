@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useSchoolStore } from '../store';
 import { toast } from './Toast';
-import { X, ArrowUp, ArrowDown, Trash2, Settings, GraduationCap, ChevronUp, ChevronDown } from 'lucide-react';
+import { X, Trash2, Settings, GraduationCap, GripVertical } from 'lucide-react';
 import DeleteConfirmModal from './DeleteConfirmModal';
 
 const classIcon = () => <GraduationCap size={20} />;
@@ -18,6 +18,15 @@ const ClassManagerModal: React.FC<Props> = ({ open, onClose }) => {
 
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteName, setDeleteName] = useState('');
+
+  const [ordered, setOrdered] = useState<typeof classes>([]);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+
+  useEffect(() => {
+    setOrdered([...classes].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name)));
+  }, [classes]);
 
   if (!open) return null;
 
@@ -41,22 +50,57 @@ const ClassManagerModal: React.FC<Props> = ({ open, onClose }) => {
     setDeleteId(null);
   };
 
-  const handleMove = async (index: number, dir: -1 | 1) => {
-    const j = index + dir;
-    if (j < 0 || j >= classes.length) return;
-    const sorted = [...classes].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    [sorted[index], sorted[j]] = [sorted[j], sorted[index]];
-    await reorderClasses(sorted.map((c) => c.id));
+  const handleDragStart = (index: number, e: React.DragEvent<HTMLLIElement>) => {
+    setDragIndex(index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(index));
   };
 
-  const sorted = [...classes].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const handleDragOver = (index: number, e: React.DragEvent<HTMLLIElement>) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (overIndex !== index) setOverIndex(index);
+  };
+
+  const handleDrop = async (targetIndex: number, e: React.DragEvent<HTMLLIElement>) => {
+    e.preventDefault();
+    const fromIndex = dragIndex;
+    setDragIndex(null);
+    setOverIndex(null);
+    if (fromIndex === null || fromIndex === targetIndex) return;
+
+    const prev = ordered;
+    const next = [...ordered];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(targetIndex, 0, moved);
+    setOrdered(next);
+
+    setSavingOrder(true);
+    try {
+      await reorderClasses(next.map((c) => c.id));
+    } catch (err: any) {
+      setOrdered(prev);
+      toast(err?.response?.data?.error || 'Failed to reorder classes', 'error');
+    }
+    setSavingOrder(false);
+  };
+
+  const handleDragEnd = () => {
+    setDragIndex(null);
+    setOverIndex(null);
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl max-w-md w-full" onClick={(e) => e.stopPropagation()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="bg-white rounded-2xl shadow-xl max-w-md w-full"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between p-4 border-b border-school-border">
           <h3 className="font-serif text-lg text-school-primary flex items-center gap-1.5"><Settings size={16} /> Manage Classes</h3>
-          <button onClick={onClose} className="p-1 hover:bg-school-paper rounded-full" aria-label="Close"><X size={20} /></button>
+          <button type="button" onClick={onClose} className="p-1 hover:bg-school-paper rounded-full" aria-label="Close"><X size={20} /></button>
         </div>
         <div className="p-4">
           <div className="flex gap-2 mb-4">
@@ -70,6 +114,7 @@ const ClassManagerModal: React.FC<Props> = ({ open, onClose }) => {
               maxLength={40}
             />
             <button
+              type="button"
               onClick={handleAdd}
               disabled={loading}
               className="px-4 py-2 bg-school-primary text-white rounded-xl text-sm font-bold hover:opacity-90 disabled:opacity-50"
@@ -79,40 +124,43 @@ const ClassManagerModal: React.FC<Props> = ({ open, onClose }) => {
           </div>
 
           <ul className="space-y-2 max-h-64 overflow-y-auto">
-            {sorted.map((cls, i) => (
-              <li key={cls.id} className="flex items-center gap-3 p-2 bg-school-paper rounded-xl">
-                <span>{classIcon()}</span>
-                <span className="flex-1 text-sm font-medium">{cls.name}</span>
-                <div className="flex gap-1">
+            {ordered.map((cls, i) => {
+              const isDragging = dragIndex === i;
+              const isDropTarget = overIndex === i && dragIndex !== null && dragIndex !== i;
+              return (
+                <li
+                  key={cls.id}
+                  draggable={!savingOrder}
+                  onDragStart={(e) => handleDragStart(i, e)}
+                  onDragOver={(e) => handleDragOver(i, e)}
+                  onDragLeave={() => { if (overIndex === i) setOverIndex(null); }}
+                  onDrop={(e) => handleDrop(i, e)}
+                  onDragEnd={handleDragEnd}
+                  className={`flex items-center gap-3 p-2 bg-school-paper rounded-xl select-none transition-all ${
+                    savingOrder ? 'cursor-wait' : 'cursor-grab active:cursor-grabbing'
+                  } ${isDragging ? 'opacity-40' : ''} ${
+                    isDropTarget ? 'ring-2 ring-school-accent bg-school-accent/5' : ''
+                  }`}
+                >
+                  <GripVertical size={16} className="text-school-muted shrink-0" aria-hidden="true" />
+                  <span>{classIcon()}</span>
+                  <span className="flex-1 text-sm font-medium">{cls.name}</span>
                   <button
-                    onClick={() => handleMove(i, -1)}
-                    disabled={i === 0}
-                    className="p-1 hover:bg-white rounded disabled:opacity-30"
-                    aria-label={`Move ${cls.name} up`}
-                  >
-                    <ArrowUp size={14} />
-                  </button>
-                  <button
-                    onClick={() => handleMove(i, 1)}
-                    disabled={i === sorted.length - 1}
-                    className="p-1 hover:bg-white rounded disabled:opacity-30"
-                    aria-label={`Move ${cls.name} down`}
-                  >
-                    <ArrowDown size={14} />
-                  </button>
-                  <button
+                    type="button"
                     onClick={() => { setDeleteId(cls.id); setDeleteName(cls.name); }}
                     className="p-1 hover:bg-red-100 text-red-500 rounded"
                     aria-label={`Delete ${cls.name}`}
                   >
                     <Trash2 size={14} />
                   </button>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
 
-          <p className="text-[11px] text-school-muted mt-3 flex items-center gap-0.5"><ChevronUp size={12} /><ChevronDown size={12} /> to reorder · Changes saved automatically</p>
+          <p className="text-[11px] text-school-muted mt-3 flex items-center gap-1">
+            <GripVertical size={12} /> Drag and drop to reorder · Changes saved automatically
+          </p>
         </div>
       </div>
       <DeleteConfirmModal open={!!deleteId} title="Delete Class" message={`Delete "${deleteName}"? This cannot be undone.`} onConfirm={handleDelete} onCancel={() => setDeleteId(null)} />

@@ -129,13 +129,13 @@ describe('useSchoolStore — academic', () => {
   });
 
   describe('reorderClasses', () => {
-    it('calls PUT /classes/reorder then re-fetches', async () => {
-      const putSpy = vi.spyOn(api, 'put').mockResolvedValue({ data: {} });
+    it('calls POST /classes/reorder then re-fetches', async () => {
+      const postSpy = vi.spyOn(api, 'post').mockResolvedValue({ data: {} });
       const getSpy = vi.spyOn(api, 'get').mockResolvedValue({ data: [] });
 
       await useSchoolStore.getState().reorderClasses(['c2', 'c1']);
 
-      expect(putSpy).toHaveBeenCalledWith('/classes/reorder/', { orderedIds: ['c2', 'c1'] });
+      expect(postSpy).toHaveBeenCalledWith('/classes/reorder/', { order: ['c2', 'c1'] });
       expect(getSpy).toHaveBeenCalledWith('/classes/');
     });
   });

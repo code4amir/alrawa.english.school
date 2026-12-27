@@ -477,7 +477,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     await get().fetchClasses(true);
   },
   reorderClasses: async (orderedIds: string[]) => {
-    await api.put('/classes/reorder/', { orderedIds });
+    await api.post('/classes/reorder/', { order: orderedIds });
     await get().fetchClasses(true);
   },
 

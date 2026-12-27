@@ -3,7 +3,7 @@ from rest_framework import viewsets, status, generics, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import NotFound, ValidationError
-from django.db.models import Count, Q, Subquery, OuterRef
+from django.db.models import Count, Max, Q, Subquery, OuterRef
 from .models import SchoolClass, Subject, AcademicYear, SchoolSetting, AuditLog, Category, ServiceType, AgentFinding
 from students.models import Student
 from books.models import Book
@@ -48,6 +48,14 @@ class ClassViewSet(PrivateRefDataCacheMixin, AuditLogMixin, viewsets.ModelViewSe
         if self.action in ['list', 'retrieve']:
             return [require_permission('classes:read')()]
         return [require_permission('classes:write')()]
+
+    def perform_create(self, serializer):
+        if 'order' not in serializer.validated_data:
+            max_order = SchoolClass.objects.aggregate(m=Max('order'))['m']
+            next_order = 0 if max_order is None else max_order + 1
+            serializer.save(order=next_order)
+        else:
+            serializer.save()
 
     @action(detail=False, methods=['post'])
     def reorder(self, request):
