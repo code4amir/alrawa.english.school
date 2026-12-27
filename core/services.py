@@ -8,19 +8,33 @@ from core.models import SchoolClass
 logger = logging.getLogger(__name__)
 
 
-def _extract_bare_roll(roll):
-    """Strip a leading 'r' and any previous {YYYY}{CC}{roll} prefix."""
+def _extract_bare_roll(roll, source_class_order=None):
+    """Strip a leading 'r' and any previous {YYYY}{CC}{roll} prefix.
+
+    When the source class order is known, match its class code with or
+    without zero-padding: legacy rolls such as '2026111' (2026|1|11) lost
+    the padding, so assuming a fixed 6-char prefix would eat a roll digit.
+    """
     bare = (roll or '').lstrip('r')
-    if bare.isdigit() and len(bare) >= 7:
+    if bare.isdigit() and len(bare) >= 4:
         prefix_year = int(bare[:4])
         if 1900 <= prefix_year <= 2100:
-            return bare[6:]
+            if source_class_order is not None:
+                class_code = source_class_order + 1
+                for code_str in (f'{class_code:02d}', str(class_code)):
+                    prefix = f'{prefix_year}{code_str}'
+                    if bare.startswith(prefix) and len(bare) > len(prefix):
+                        return bare[len(prefix):]
+            if len(bare) >= 7:
+                return bare[6:]
     return bare
 
 
-def _new_roll_for_promotion(year, new_class_order, roll):
+def _new_roll_for_promotion(year, new_class_order, roll, source_class_order=None):
     """Generate {year}{classCode:02d}{rollNum} format, e.g. 20270201"""
-    bare_roll = _extract_bare_roll(roll)
+    bare_roll = _extract_bare_roll(roll, source_class_order)
+    if bare_roll.isdigit() and len(bare_roll) < 2:
+        bare_roll = bare_roll.zfill(2)
     class_code = new_class_order + 1
     return f'{year}{class_code:02d}{bare_roll}'
 
@@ -128,9 +142,9 @@ def promote_all(data, is_dry_run=False):
             used_rolls.update(staying_rolls)
 
         for s in students:
-            old_roll = _extract_bare_roll(s.roll)
+            old_roll = _extract_bare_roll(s.roll, cls.order)
             if target_year and old_roll.isdigit():
-                candidate_roll = _new_roll_for_promotion(str(target_year), next_order, old_roll)
+                candidate_roll = _new_roll_for_promotion(str(target_year), next_order, old_roll, cls.order)
                 if candidate_roll in used_rolls:
                     return {
                         'error': (
@@ -154,10 +168,10 @@ def promote_all(data, is_dry_run=False):
 
     for cls, students in grads:
         for s in students:
-            old_roll = _extract_bare_roll(s.roll)
+            old_roll = _extract_bare_roll(s.roll, cls.order)
             if target_year and old_roll.isdigit():
                 new_order = cls.order + 1
-                new_rolls[s.id] = _new_roll_for_promotion(str(target_year), new_order, old_roll)
+                new_rolls[s.id] = _new_roll_for_promotion(str(target_year), new_order, old_roll, cls.order)
 
     if not is_dry_run and (moves or grads):
         with db_transaction.atomic():

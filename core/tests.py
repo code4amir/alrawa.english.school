@@ -285,6 +285,11 @@ class PromoteAllTests(TestCase):
         self.assertEqual(_new_roll_for_promotion('2026', 0, '01'), '20260101')
         # Already-prefixed rolls must not compound year/class prefixes
         self.assertEqual(_new_roll_for_promotion('2027', 1, '20260101'), '20270201')
+        # Legacy unpadded rolls (2026|1|11) must keep both roll digits
+        self.assertEqual(_new_roll_for_promotion('2027', 1, '2026111', source_class_order=0), '20270211')
+        self.assertEqual(_new_roll_for_promotion('2027', 1, '2026101', source_class_order=0), '20270201')
+        # Single-digit bare rolls are padded to stay 8 digits
+        self.assertEqual(_new_roll_for_promotion('2027', 1, '1'), '20270201')
 
     def test_double_promote_same_session_is_idempotent(self):
         res1 = self.client.post('/api/classes/promote-all/', {'targetYearName': '2027'}, format='json')
