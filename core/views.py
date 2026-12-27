@@ -3,6 +3,7 @@ from rest_framework import viewsets, status, generics, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import NotFound, ValidationError
+from django.db import IntegrityError
 from django.db.models import Count, Max, Q, Subquery, OuterRef
 from .models import SchoolClass, Subject, AcademicYear, SchoolSetting, AuditLog, Category, ServiceType, AgentFinding
 from students.models import Student
@@ -83,10 +84,16 @@ class ClassViewSet(PrivateRefDataCacheMixin, AuditLogMixin, viewsets.ModelViewSe
             if not is_dry_run:
                 log_audit('promote_all', 'class', details=result, request=request)
             return Response(result)
+        except IntegrityError as e:
+            logger.exception('promote_all IntegrityError')
+            return Response(
+                {'error': f'Promotion conflict: {e}'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except Exception as e:
             logger.exception('promote_all failed')
             return Response(
-                {'error': 'Promotion failed due to an internal error.'},
+                {'error': f'Promotion failed due to an internal error ({type(e).__name__}: {e}).'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 

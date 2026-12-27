@@ -25,6 +25,19 @@ def _new_roll_for_promotion(year, new_class_order, roll):
     return f'{year}{class_code:02d}{bare_roll}'
 
 
+def _unique_class_name(base_name, existing_names):
+    """Return base_name if unused, otherwise append a numeric suffix."""
+    if base_name not in existing_names:
+        existing_names.add(base_name)
+        return base_name
+    suffix = 2
+    while f'{base_name} ({suffix})' in existing_names:
+        suffix += 1
+    candidate = f'{base_name} ({suffix})'
+    existing_names.add(candidate)
+    return candidate
+
+
 def promote_all(data, is_dry_run=False):
     """Execute end-of-year student promotion.
 
@@ -53,15 +66,18 @@ def promote_all(data, is_dry_run=False):
         seen_orders.add(cls.order)
 
     max_class_order = max(c.order for c in classes) if classes else 0
+    existing_names = {c.name for c in classes}
 
     promoted = []
     classes_created = []
     class_by_order = {cls.order: cls for cls in classes}
+    planned_class_names = {}
 
     moves = []
     grads = []
     new_rolls = {}
     affected_ids = []
+    target_rolls_by_order = {}
 
     for cls in classes:
         qs = Student.objects.filter(
@@ -82,13 +98,12 @@ def promote_all(data, is_dry_run=False):
             continue
 
         next_class = class_by_order.get(next_order)
-        if not next_class and not is_dry_run:
-            # Created inside atomic block below when not dry run; reserve name here.
-            next_class_name = f'Class {next_order + 1}'
-            classes_created.append(next_class_name)
-        elif not next_class:
-            next_class_name = f'Class {next_order + 1}'
-            classes_created.append(next_class_name)
+        if not next_class:
+            next_class_name = planned_class_names.get(next_order)
+            if not next_class_name:
+                next_class_name = _unique_class_name(f'Class {next_order + 1}', existing_names)
+                planned_class_names[next_order] = next_class_name
+                classes_created.append(next_class_name)
         else:
             next_class_name = next_class.name
 
@@ -98,13 +113,44 @@ def promote_all(data, is_dry_run=False):
             'count': len(students),
             **({'newClass': True} if not next_class else {}),
         })
-        moves.append((cls, next_order, next_class, students))
+        moves.append((cls, next_order, next_class, next_class_name, students))
         affected_ids.extend(s.id for s in students)
+
+        # Track rolls assigned to this destination class (including staying students).
+        used_rolls = target_rolls_by_order.setdefault(next_order, set())
+        if next_class and not used_rolls and session_value:
+            staying_rolls = Student.objects.filter(
+                school_class=next_class,
+                deleted_at__isnull=True,
+                graduated_at__isnull=True,
+                session=session_value,
+            ).exclude(roll='').values_list('roll', flat=True)
+            used_rolls.update(staying_rolls)
 
         for s in students:
             old_roll = _extract_bare_roll(s.roll)
             if target_year and old_roll.isdigit():
-                new_rolls[s.id] = _new_roll_for_promotion(str(target_year), next_order, old_roll)
+                candidate_roll = _new_roll_for_promotion(str(target_year), next_order, old_roll)
+                if candidate_roll in used_rolls:
+                    return {
+                        'error': (
+                            f'Roll conflict in {cls.name} → {next_class_name}: '
+                            f'student "{s.name}" (roll {s.roll}) would get duplicate roll '
+                            f'"{candidate_roll}". Fix duplicate rolls before promoting.'
+                        )
+                    }
+                used_rolls.add(candidate_roll)
+                new_rolls[s.id] = candidate_roll
+            elif s.roll:
+                if s.roll in used_rolls:
+                    return {
+                        'error': (
+                            f'Roll conflict in {cls.name} → {next_class_name}: '
+                            f'student "{s.name}" keeps roll "{s.roll}", which already exists '
+                            f'in {next_class_name}.'
+                        )
+                    }
+                used_rolls.add(s.roll)
 
     for cls, students in grads:
         for s in students:
@@ -117,22 +163,22 @@ def promote_all(data, is_dry_run=False):
         with db_transaction.atomic():
             # Create any missing target classes inside the transaction.
             resolved_moves = []
-            for cls, next_order, next_class, students in moves:
+            for cls, next_order, next_class, next_class_name, students in moves:
                 if not next_class:
                     next_class = class_by_order.get(next_order)
                 if not next_class:
                     next_class = SchoolClass.objects.create(
-                        name=f'Class {next_order + 1}', order=next_order,
+                        name=next_class_name, order=next_order,
                     )
                     class_by_order[next_order] = next_class
                 resolved_moves.append((cls, next_class, students))
 
-            # Update rolls first so the (roll, school_class) unique constraint is never
-            # transiently violated while students are reassigned between classes.
+            # Temporarily assign unique placeholder rolls to avoid transient
+            # (roll, school_class) collisions during bulk reassignment.
             if new_rolls:
                 students_to_update = list(Student.objects.filter(id__in=new_rolls.keys()))
                 for s in students_to_update:
-                    s.roll = new_rolls[s.id]
+                    s.roll = f'__tmp__{s.id}'
                 Student.objects.bulk_update(students_to_update, ['roll'])
 
             for cls, next_class, students in resolved_moves:
@@ -145,6 +191,11 @@ def promote_all(data, is_dry_run=False):
                     s.graduated_at = now
                     s.school_class = None
                 Student.objects.bulk_update(students, ['graduated_at', 'school_class'])
+
+            if new_rolls:
+                for s in students_to_update:
+                    s.roll = new_rolls[s.id]
+                Student.objects.bulk_update(students_to_update, ['roll'])
 
             if session_value and affected_ids:
                 Student.objects.filter(id__in=affected_ids).update(
