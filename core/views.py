@@ -72,7 +72,8 @@ class ClassViewSet(PrivateRefDataCacheMixin, AuditLogMixin, viewsets.ModelViewSe
                     {'error': result['error']},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            log_audit('promote_all', 'class', details=result, request=request)
+            if not is_dry_run:
+                log_audit('promote_all', 'class', details=result, request=request)
             return Response(result)
         except Exception as e:
             logger.exception('promote_all failed')

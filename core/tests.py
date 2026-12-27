@@ -283,6 +283,41 @@ class PromoteAllTests(TestCase):
         # classCode = order + 1; roll is the bare 2-digit roll number
         self.assertEqual(_new_roll_for_promotion('2027', 9, '01'), '20271001')
         self.assertEqual(_new_roll_for_promotion('2026', 0, '01'), '20260101')
+        # Already-prefixed rolls must not compound year/class prefixes
+        self.assertEqual(_new_roll_for_promotion('2027', 1, '20260101'), '20270201')
+
+    def test_double_promote_same_session_is_idempotent(self):
+        res1 = self.client.post('/api/classes/promote-all/', {'targetYearName': '2027'}, format='json')
+        self.assertEqual(res1.status_code, 200)
+        res2 = self.client.post('/api/classes/promote-all/', {'targetYearName': '2027'}, format='json')
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(res2.data['promoted'], [])
+        self.assertEqual(res2.data['graduated'], [])
+        self.s1.refresh_from_db()
+        self.assertEqual(self.s1.school_class, self.c2)
+        self.assertEqual(self.s1.roll, '20271001')
+
+    def test_graduated_student_session_not_overwritten(self):
+        from django.utils import timezone
+        alumni = Student.objects.create(
+            name='Alumni', student_id='r9998999', roll='01',
+            school_class=None, session='2024', graduated_at=timezone.now(),
+        )
+        try:
+            res = self.client.post('/api/classes/promote-all/', {'targetYearName': '2027'}, format='json')
+            self.assertEqual(res.status_code, 200)
+            alumni.refresh_from_db()
+            self.assertEqual(alumni.session, '2024')
+        finally:
+            alumni.delete()
+
+    def test_duplicate_class_order_rejected(self):
+        dup = SchoolClass.objects.create(name='Dup Class', order=8)
+        try:
+            res = self.client.post('/api/classes/promote-all/', {'targetYearName': '2027'}, format='json')
+            self.assertEqual(res.status_code, 400)
+        finally:
+            dup.delete()
 
 
 class DashboardCacheTests(TestCase):
