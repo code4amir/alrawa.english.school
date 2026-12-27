@@ -89,7 +89,7 @@ export default function StudentSection() {
   const [showAddNew, setShowAddNew] = useState(false);
 
   const [photo, setPhoto] = useState<string | null>(null);
-  const [form, setForm] = useState({ className: '', roll: '', name: '', fatherName: '', motherName: '', contact: '' });
+  const [form, setForm] = useState({ className: '', roll: '', session: '', name: '', fatherName: '', motherName: '', contact: '' });
   const { openNativeCamera, nativeInput } = useNativeCamera((d) => {
     if (d) setPhoto(d);
     setShowCamera(false);
@@ -125,17 +125,22 @@ export default function StudentSection() {
     debouncedSearch && (s.name.toLowerCase().includes(debouncedSearch.toLowerCase()) || s.roll?.includes(debouncedSearch) || (s.class || '').toLowerCase().includes(debouncedSearch.toLowerCase()))
   ), [sessionStudents, debouncedSearch]);
 
+  const activeYearName = useMemo(
+    () => academicYears.find((y: AcademicYear) => y.isActive)?.name || sessionFilter || String(new Date().getFullYear()),
+    [academicYears, sessionFilter],
+  );
+
   const resetForm = useCallback(() => {
-    setForm({ className: '', roll: '', name: '', fatherName: '', motherName: '', contact: '' });
+    setForm({ className: '', roll: '', session: activeYearName, name: '', fatherName: '', motherName: '', contact: '' });
     setPhoto(null);
     setEditingId(null);
     setShowAddNew(false);
-  }, []);
+  }, [activeYearName]);
 
   const handleSelectClass = useCallback((name: string) => {
     setActiveClass(name);
-    setForm((f) => ({ ...f, className: name }));
-  }, []);
+    setForm((f) => ({ ...f, className: name, session: f.session || activeYearName }));
+  }, [activeYearName]);
 
   const handleClearClass = useCallback(() => { setActiveClass(null); resetForm(); }, [resetForm]);
   const handleClearSearch = useCallback(() => { setSearch(''); setDebouncedSearch(''); }, []);
@@ -144,6 +149,7 @@ export default function StudentSection() {
     setForm({
       className: s.class,
       roll: s.roll || '',
+      session: s.session || activeYearName,
       name: s.name,
       fatherName: s.fatherName || '',
       motherName: s.motherName || '',
@@ -162,6 +168,7 @@ export default function StudentSection() {
     const body = {
       class: form.className,
       roll: form.roll || undefined,
+      session: form.session || activeYearName || undefined,
       name: form.name.trim(),
       fatherName: form.fatherName || undefined,
       motherName: form.motherName || undefined,
@@ -247,12 +254,33 @@ export default function StudentSection() {
             </div>
           </button>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="text-xs font-bold text-school-muted mb-1 block">Class</label>
             <select disabled={readOnly} value={form.className} onChange={(e) => setForm({ ...form, className: e.target.value })} className={roCls}>
               <option value="">Select class</option>
               {(role === 'teacher' ? (teacherClasses || []) : sorted).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="text-xs font-bold text-school-muted mb-1 block">Session</label>
+            <select
+              disabled={readOnly}
+              value={form.session || activeYearName}
+              onChange={(e) => setForm({ ...form, session: e.target.value })}
+              className={roCls}
+            >
+              {form.session && !academicYears.some((y: AcademicYear) => y.name === form.session) && (
+                <option value={form.session}>{form.session}</option>
+              )}
+              {academicYears.map((y: AcademicYear) => (
+                <option key={y.id} value={y.name}>
+                  {y.name}{y.isActive ? ' (Active)' : ''}
+                </option>
+              ))}
+              {academicYears.length === 0 && !form.session && (
+                <option value={activeYearName}>{activeYearName}</option>
+              )}
             </select>
           </div>
           <div>
