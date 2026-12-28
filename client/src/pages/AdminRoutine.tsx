@@ -232,7 +232,7 @@ export default function AdminRoutine() {
     setSharing(kind);
     try {
       const className = classes.find(c => String(c.id) === String(selectedClass))?.name || 'Class';
-      const input = { schoolName, className, periodCount, periodTimes, routines };
+      const input = { schoolName, className, periodCount, periodTimes, routines, topics };
       const file = kind === 'pdf' ? await buildRoutinePdf(input) : await buildRoutinePng(input);
       const outcome = await shareRoutineFile(file, `${schoolName} — ${className} Routine`);
       if (outcome === 'downloaded') toast('Routine file downloaded — attach it in WhatsApp', 'success');

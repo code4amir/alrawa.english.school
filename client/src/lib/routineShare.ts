@@ -12,7 +12,9 @@ export interface RoutineShareInput {
   className: string;
   periodCount: number;
   periodTimes: Record<number, { start_time: string; end_time: string }>;
-  routines: { day: string; period_number: number; subject_name: string; teacher_name: string }[];
+  routines: { id?: string; day: string; period_number: number; subject_name: string; teacher_name: string }[];
+  // Lesson topics by routine-template id (current week), shown under the teacher.
+  topics?: Record<string, string>;
 }
 
 export const ROUTINE_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'];
@@ -33,7 +35,7 @@ function safeFileName(className: string, ext: string) {
 }
 
 function cellMap(input: RoutineShareInput) {
-  const map = new Map<string, { subject_name: string; teacher_name: string }>();
+  const map = new Map<string, { id?: string; subject_name: string; teacher_name: string }>();
   for (const r of input.routines) map.set(`${r.day}|${r.period_number}`, r);
   return map;
 }
@@ -130,9 +132,17 @@ export async function buildRoutinePdf(input: RoutineShareInput): Promise<File> {
         doc.setFont(SANS, 'bold'); doc.setFontSize(9.5); doc.setTextColor(...NAVY_RGB);
         const lines = wrapLines(doc, cell.subject_name, periodColW - 5, 2);
         lines.forEach((ln, li) => doc.text(ln, x + periodColW / 2, y + 7.5 + li * 4.4, { align: 'center' }));
+        let cursor = y + 7.5 + (lines.length - 1) * 4.4;
         if (cell.teacher_name) {
+          cursor += 4;
           doc.setFont(SANS, 'normal'); doc.setFontSize(7.5); doc.setTextColor(...LABEL_RGB);
-          doc.text(fitText(doc, cell.teacher_name, periodColW - 5), x + periodColW / 2, y + 7.5 + lines.length * 4.4 + 1.5, { align: 'center' });
+          doc.text(fitText(doc, cell.teacher_name, periodColW - 5), x + periodColW / 2, cursor, { align: 'center' });
+        }
+        const topic = cell.id ? input.topics?.[cell.id] : undefined;
+        if (topic) {
+          cursor += 3.8;
+          doc.setFont(SANS, 'normal'); doc.setFontSize(7); doc.setTextColor(...RED_RGB);
+          doc.text(fitText(doc, topic, periodColW - 5), x + periodColW / 2, cursor, { align: 'center' });
         }
       }
       doc.setDrawColor(...HAIR_RGB); doc.setLineWidth(0.18);
@@ -258,10 +268,24 @@ export async function buildRoutinePng(input: RoutineShareInput): Promise<File> {
         ctx.font = `700 ${pt(9.5)}px "DM Sans", sans-serif`;
         const lines = wrapCanvasLines(ctx, cell.subject_name, X(periodColW - 5), 2);
         lines.forEach((ln, li) => ctx.fillText(ln, X(x + periodColW / 2), X(y + 7.5 + li * 4.4)));
+        let cursor = y + 7.5 + (lines.length - 1) * 4.4;
         if (cell.teacher_name) {
+          cursor += 4;
           ctx.fillStyle = LABEL;
           ctx.font = `${pt(7.5)}px "DM Sans", sans-serif`;
-          ctx.fillText(cell.teacher_name, X(x + periodColW / 2), X(y + 7.5 + lines.length * 4.4 + 1.5));
+          ctx.fillText(cell.teacher_name, X(x + periodColW / 2), X(cursor));
+        }
+        const topic = cell.id ? input.topics?.[cell.id] : undefined;
+        if (topic) {
+          cursor += 3.8;
+          ctx.fillStyle = RED;
+          ctx.font = `${pt(7)}px "DM Sans", sans-serif`;
+          let display = topic;
+          if (ctx.measureText(display).width > X(periodColW - 5)) {
+            while (display.length > 1 && ctx.measureText(display + '…').width > X(periodColW - 5)) display = display.slice(0, -1);
+            display += '…';
+          }
+          ctx.fillText(display, X(x + periodColW / 2), X(cursor));
         }
       }
       ctx.strokeStyle = HAIR; ctx.lineWidth = Math.max(1, X(0.18));
