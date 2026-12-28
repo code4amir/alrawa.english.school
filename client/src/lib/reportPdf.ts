@@ -52,7 +52,7 @@ function loadFontData(): Promise<Map<string, string> | null> {
   return fontDataPromise;
 }
 
-async function registerFonts(doc: any): Promise<{ sans: string; serif: string; serifStyle: string }> {
+export async function registerFonts(doc: any): Promise<{ sans: string; serif: string; serifStyle: string }> {
   const fallback = { sans: 'helvetica', serif: 'times', serifStyle: 'bold' };
   if (doc.__dmFontsRegistered) return { sans: 'dmsans', serif: 'dmserif', serifStyle: 'normal' };
   const data = await loadFontData();

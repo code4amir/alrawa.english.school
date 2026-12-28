@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { api } from '../store';
+import { api, useSchoolStore } from '../store';
 import { toast, getErrorMessage } from '../components/Toast';
-import { Loader2, Plus, X, Trash2, Calendar } from 'lucide-react';
+import { buildRoutinePdf, buildRoutinePng, shareRoutineFile } from '../lib/routineShare';
+import { Loader2, Plus, X, Trash2, Calendar, FileText, Image as ImageIcon } from 'lucide-react';
 
 // API returns snake_case (plain ModelSerializer — no camelCase converter
 // on this endpoint, same as WeeklyRoutine/ParentRoutine expect).
@@ -56,6 +57,9 @@ export default function AdminRoutine() {
   const [editingTime, setEditingTime] = useState<number | null>(null);
   const [editStartTime, setEditStartTime] = useState('');
   const [editEndTime, setEditEndTime] = useState('');
+  const [sharing, setSharing] = useState<'pdf' | 'image' | null>(null);
+  const settings = useSchoolStore((s) => s.settings);
+  const schoolName = (settings as any)?.schoolName || (settings as any)?.school_name || 'AL RAWA English School';
 
   const weekStart = getWeekStart();
 
@@ -222,6 +226,24 @@ export default function AdminRoutine() {
     } catch { toast('Failed to save time', 'error'); }
   };
 
+  const handleShare = async (kind: 'pdf' | 'image') => {
+    if (!selectedClass || sharing) return;
+    if (!routines.length) return toast('No routine periods to share yet', 'error');
+    setSharing(kind);
+    try {
+      const className = classes.find(c => String(c.id) === String(selectedClass))?.name || 'Class';
+      const input = { schoolName, className, periodCount, periodTimes, routines };
+      const file = kind === 'pdf' ? await buildRoutinePdf(input) : await buildRoutinePng(input);
+      const outcome = await shareRoutineFile(file, `${schoolName} — ${className} Routine`);
+      if (outcome === 'downloaded') toast('Routine file downloaded — attach it in WhatsApp', 'success');
+    } catch (e) {
+      console.error('Routine share failed', e);
+      toast('Failed to create routine file', 'error');
+    } finally {
+      setSharing(null);
+    }
+  };
+
   return (
     <div className="space-y-4 animate-fade-in">
       <div className="flex items-center gap-3">
@@ -234,6 +256,20 @@ export default function AdminRoutine() {
         <option value="">Select a class</option>
         {classes.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
+
+      {selectedClass && !loading && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={() => handleShare('pdf')} disabled={sharing !== null}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-school-primary text-white rounded-lg text-xs font-bold hover:opacity-90 disabled:opacity-50">
+            {sharing === 'pdf' ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />} Share PDF
+          </button>
+          <button onClick={() => handleShare('image')} disabled={sharing !== null}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-school-border rounded-lg text-xs font-bold text-school-primary hover:border-school-accent disabled:opacity-50">
+            {sharing === 'image' ? <Loader2 size={13} className="animate-spin" /> : <ImageIcon size={13} />} Share Image
+          </button>
+          <span className="text-[11px] text-school-muted">Opens the share sheet — pick your class WhatsApp group</span>
+        </div>
+      )}
 
       {selectedClass && (
         loading ? (
