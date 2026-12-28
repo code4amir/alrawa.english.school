@@ -32,12 +32,16 @@ const DAY_LABELS: Record<string, string> = {
   sunday: 'Sun', monday: 'Mon', tuesday: 'Tue', wednesday: 'Wed', thursday: 'Thu',
 };
 
+function formatLocalDate(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function getWeekStart(d: Date) {
   const day = d.getDay();
   const diff = d.getDate() - day;
   const start = new Date(d);
   start.setDate(diff);
-  return start.toISOString().split('T')[0];
+  return formatLocalDate(start);
 }
 
 export default function WeeklyRoutine() {
@@ -59,9 +63,9 @@ export default function WeeklyRoutine() {
   useEffect(() => { fetchWeek(weekStart); }, [weekStart, fetchWeek]);
 
   const navigateWeek = (dir: number) => {
-    const d = new Date(weekStart);
+    const d = new Date(weekStart + 'T00:00:00');
     d.setDate(d.getDate() + dir * 7);
-    setWeekStart(d.toISOString().split('T')[0]);
+    setWeekStart(formatLocalDate(d));
   };
 
   const handleCellClick = (p: Period) => {

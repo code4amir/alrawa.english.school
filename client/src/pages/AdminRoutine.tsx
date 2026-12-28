@@ -1,17 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { api } from '../store';
 import { toast, getErrorMessage } from '../components/Toast';
 import { Loader2, Plus, X, Trash2, Calendar } from 'lucide-react';
 
+// API returns snake_case (plain ModelSerializer — no camelCase converter
+// on this endpoint, same as WeeklyRoutine/ParentRoutine expect).
 interface RoutinePeriod {
   id: string;
-  schoolClass: string;
+  school_class: string;
   day: string;
-  periodNumber: number;
+  period_number: number;
   subject: string;
-  subjectName: string;
+  subject_name: string;
   teacher: string;
-  teacherName: string;
+  teacher_name: string;
 }
 
 interface PeriodTime {
@@ -25,10 +27,14 @@ const DAY_LABELS: Record<string, string> = {
   sunday: 'Sunday', monday: 'Monday', tuesday: 'Tuesday', wednesday: 'Wednesday', thursday: 'Thursday',
 };
 
+function formatLocalDate(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function getWeekStart() {
   const now = new Date();
   now.setDate(now.getDate() - now.getDay());
-  return now.toISOString().split('T')[0];
+  return formatLocalDate(now);
 }
 
 export default function AdminRoutine() {
@@ -95,12 +101,14 @@ export default function AdminRoutine() {
   }, [selectedClass, weekStart]);
 
   const getCell = (day: string, period: number) =>
-    routines.find(r => r.day === day && r.periodNumber === period);
+    routines.find(r => r.day === day && r.period_number === period);
 
   const getTopic = (day: string, period: number) => {
     const r = getCell(day, period);
     return r ? topics[r.id] || '' : '';
   };
+
+  const topicAtOpenRef = useRef('');
 
   const openAdd = (day: string, period: number) => {
     const existing = getCell(day, period);
@@ -108,6 +116,7 @@ export default function AdminRoutine() {
     setEditSubject(existing?.subject || '');
     setEditTeacher(existing?.teacher || '');
     setEditTopic(getTopic(day, period));
+    topicAtOpenRef.current = getTopic(day, period);
     setEditId(existing?.id || '');
   };
 
@@ -129,26 +138,56 @@ export default function AdminRoutine() {
         period_number: editCell.period, subject: editSubject, teacher: editTeacher,
       };
       let routineId = editId;
+      let savedRow: any;
       if (routineId) {
-        await api.put('/academic/routine-templates/' + routineId + '/', payload);
+        const res = await api.put('/academic/routine-templates/' + routineId + '/', payload);
+        savedRow = res.data;
       } else {
         const res = await api.post('/academic/routine-templates/', payload);
         routineId = res.data.id;
+        savedRow = res.data;
         setEditId(routineId);
       }
-      if (editTopic && routineId) {
-        await api.post('/teacher/routine/lesson_plan/', {
-          routine_template: routineId, week_start: weekStart, topic: editTopic,
-        });
+      // Show the save immediately from the response; the refetch below is
+      // only a reconciliation, so a slow/failed refetch can't hide it or
+      // leave the modal stuck with a disabled Save button.
+      if (savedRow?.id) {
+        setRoutines(prev => prev.some(r => r.id === savedRow.id)
+          ? prev.map(r => (r.id === savedRow.id ? { ...r, ...savedRow } : r))
+          : [...prev, savedRow]);
+        if (savedRow.period_number) setPeriodCount(prev => Math.max(prev, savedRow.period_number));
+      }
+      // Lesson topic only when actually changed — re-posting it on every
+      // period save used to wipe the teacher's lesson-plan details.
+      if (routineId && editTopic !== topicAtOpenRef.current) {
+        try {
+          await api.post('/teacher/routine/lesson_plan/', {
+            routine_template: routineId, week_start: weekStart, topic: editTopic,
+          });
+          setTopics(prev => {
+            const next = { ...prev };
+            if (editTopic) next[routineId] = editTopic; else delete next[routineId];
+            return next;
+          });
+        } catch {
+          toast('Period saved, but the lesson topic failed — press Save to retry', 'error');
+          return;
+        }
       }
       toast('Period saved', 'success');
-      const res = await api.get('/academic/routine-templates/', { params: { school_class: selectedClass } });
-      setRoutines(res.data?.results || res.data || []);
       closeEdit();
+      try {
+        const res = await api.get('/academic/routine-templates/', { params: { school_class: selectedClass } });
+        const data = res.data?.results || res.data || [];
+        setRoutines(data);
+        const max = Math.max(...data.map((rt: any) => rt.period_number), 0);
+        if (max > 0) setPeriodCount(prev => Math.max(prev, max));
+      } catch { /* optimistic state already shows the save */ }
     } catch (e: any) {
       toast(getErrorMessage(e), 'error');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const handleDelete = async (id: string) => {
@@ -157,6 +196,7 @@ export default function AdminRoutine() {
       await api.delete('/academic/routine-templates/' + id + '/');
       toast('Period removed', 'success');
       setRoutines(prev => prev.filter(r => r.id !== id));
+      setTopics(prev => { const next = { ...prev }; delete next[id]; return next; });
       closeEdit();
     } catch { toast('Failed to delete', 'error'); }
   };
@@ -171,6 +211,7 @@ export default function AdminRoutine() {
   const closeTimeEdit = () => setEditingTime(null);
 
   const saveTime = async (pn: number) => {
+    if (!editStartTime || !editEndTime) return toast('Enter both start and end time', 'error');
     const all = { ...periodTimes, [pn]: { period_number: pn, start_time: editStartTime, end_time: editEndTime } };
     const list = Object.values(all).sort((a, b) => a.period_number - b.period_number);
     try {
@@ -274,8 +315,8 @@ export default function AdminRoutine() {
                           ) : p ? (
                             <button onClick={() => openAdd(day, pn)}
                               className="w-full text-left bg-white dark:bg-[#1a1a2e] rounded-xl p-2 border border-school-border dark:border-[#2a2a3e] min-h-[50px] hover:border-school-accent transition-colors cursor-pointer">
-                              <div className="font-bold text-school-primary dark:text-[#e0e0e8] text-[11px] leading-tight">{p.subjectName}</div>
-                              <div className="text-[8px] text-school-muted mt-0.5">{p.teacherName}</div>
+                              <div className="font-bold text-school-primary dark:text-[#e0e0e8] text-[11px] leading-tight">{p.subject_name}</div>
+                              <div className="text-[8px] text-school-muted mt-0.5">{p.teacher_name}</div>
                               {getTopic(day, pn) && (
                                 <div className="text-[8px] text-school-accent mt-0.5 truncate">{getTopic(day, pn)}</div>
                               )}

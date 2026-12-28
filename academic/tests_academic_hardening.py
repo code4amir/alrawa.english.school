@@ -179,6 +179,30 @@ class AcademicHardeningTests(TestCase):
         res = self.client.get('/api/teacher/routine/week/?week=not-a-date')
         self.assertEqual(res.status_code, 400, res.content[:300])
 
+    def test_lesson_plan_partial_update_preserves_other_fields(self):
+        # Re-saving only the topic (routine grid) must not wipe the
+        # objectives/activities a teacher entered in the lesson planner.
+        auth(self.client, self.teacher_user)
+        res = self.client.post('/api/teacher/routine/lesson_plan/', {
+            'routine_template': str(self.routine_a.id),
+            'week_start': '2026-08-02',
+            'topic': 'Fractions',
+            'learning_objectives': 'Understand halves',
+            'activities': 'Paper folding',
+        }, format='json')
+        self.assertEqual(res.status_code, 201, res.content[:300])
+        res = self.client.post('/api/teacher/routine/lesson_plan/', {
+            'routine_template': str(self.routine_a.id),
+            'week_start': '2026-08-02',
+            'topic': 'Fractions intro',
+        }, format='json')
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        from academic.models import LessonPlan
+        lp = LessonPlan.objects.get(routine_template=self.routine_a, week_start='2026-08-02')
+        self.assertEqual(lp.topic, 'Fractions intro')
+        self.assertEqual(lp.learning_objectives, 'Understand halves')
+        self.assertEqual(lp.activities, 'Paper folding')
+
     def test_teacher_lesson_plan_bad_week_start_400(self):
         auth(self.client, self.teacher_user)
         res = self.client.post('/api/teacher/routine/lesson_plan/', {

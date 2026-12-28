@@ -213,18 +213,19 @@ class TeacherRoutineViewSet(viewsets.GenericViewSet):
             week_start = date.fromisoformat(week_start_str)
         except (ValueError, TypeError):
             return Response({'error': 'Invalid week_start date format, expected YYYY-MM-DD'}, status=400)
+        # Partial update: only fields PRESENT in the request are written.
+        # Defaulting absent fields to '' wiped a teacher's objectives/
+        # activities whenever the routine grid re-saved just the topic.
+        defaults = {
+            field: request.data[field]
+            for field in ('topic', 'learning_objectives', 'activities',
+                          'materials', 'assessment', 'remarks', 'completed')
+            if field in request.data
+        }
         lp, created = LessonPlan.objects.update_or_create(
             routine_template=routine,
             week_start=week_start,
-            defaults={
-                'topic': request.data.get('topic', ''),
-                'learning_objectives': request.data.get('learning_objectives', ''),
-                'activities': request.data.get('activities', ''),
-                'materials': request.data.get('materials', ''),
-                'assessment': request.data.get('assessment', ''),
-                'remarks': request.data.get('remarks', ''),
-                'completed': request.data.get('completed', False),
-            },
+            defaults=defaults,
         )
         return Response(LessonPlanSerializer(lp).data, status=status.HTTP_201_CREATED if created else 200)
 
