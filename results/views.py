@@ -3,7 +3,7 @@ import logging
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db import transaction as db_transaction
+from django.db import IntegrityError, transaction as db_transaction
 from .models import Result, ResultLock
 from students.models import Student
 from .serializers import ResultSerializer, ResultLockSerializer, SUBJECT_KEY_MAP
@@ -70,19 +70,37 @@ class ResultViewSet(viewsets.ModelViewSet):
         if student_id and 'student' not in data:
             data['student'] = student_id
         serializer = self.get_serializer(data=data)
+        # Drop DRF's uniqueness validators: a duplicate POST must reach the
+        # merge-on-conflict path below (the DB constraint still guards the
+        # write), not die as a 400 before it can merge.
+        from rest_framework.validators import (
+            UniqueTogetherValidator, UniqueValidator)
+        serializer.validators = [
+            v for v in serializer.validators
+            if not isinstance(v, (UniqueValidator, UniqueTogetherValidator))
+        ]
         serializer.is_valid(raise_exception=True)
+
+        student = serializer.validated_data.get('student')
 
         # No empty shells: a POST carrying no marks, no attendance and no
         # comment would create a blank row that haunts counts and the
         # integrity board forever (16 such rows landed 08-29 in one minute
         # from the pre-delta client). Attendance/comment-only saves pass —
-        # they carry real data under an empty marks dict.
+        # they carry real data under an empty marks dict. A pure-clear
+        # payload (all-null marks) passes only against an existing row,
+        # where the merge below deletes those subjects.
         marks = serializer.validated_data.get('marks') or {}
         has_data = (
             any(v is not None for v in marks.values())
             or serializer.validated_data.get('attendance') is not None
             or (serializer.validated_data.get('comment') or '') != ''
         )
+        if not has_data and marks and student is not None:
+            has_data = Result.objects.filter(
+                student=student,
+                term=serializer.validated_data.get('term'),
+                session=serializer.validated_data.get('session', '')).exists()
         if not has_data:
             from rest_framework.exceptions import ValidationError
             raise ValidationError('Nothing to save: marks, attendance and comment are all empty.')
@@ -93,12 +111,47 @@ class ResultViewSet(viewsets.ModelViewSet):
         # (12 school-wide), and multiple teachers entering different subjects
         # on the same student row is the intended workflow. Server-side
         # atomic merge in update() keeps concurrent saves safe.
-        student = serializer.validated_data.get('student')
         if student is not None:
             _reject_if_locked(request.user, student.school_class_id,
                               serializer.validated_data.get('session', ''),
                               serializer.validated_data.get('term'))
-        self.perform_create(serializer)
+        try:
+            with db_transaction.atomic():
+                self.perform_create(serializer)
+        except IntegrityError:
+            # First-entry race: a colleague created this student's row
+            # between our snapshot and POST. Merge onto the locked current
+            # row (missing key = keep, explicit null = delete) instead of
+            # failing the save — same delta semantics as update().
+            validated = serializer.validated_data
+            with db_transaction.atomic():
+                existing = (Result.objects.select_for_update()
+                            .filter(student=student,
+                                    term=validated.get('term'),
+                                    session=validated.get('session', '')).first())
+                if existing is None:
+                    raise
+                if 'marks' in validated:
+                    merged = dict(existing.marks or {})
+                    for key, val in (validated['marks'] or {}).items():
+                        if val is None:
+                            merged.pop(key, None)
+                        else:
+                            merged[key] = val
+                    existing.marks = merged
+                if 'attendance' in validated:
+                    existing.attendance = validated['attendance']
+                if 'comment' in validated:
+                    existing.comment = validated['comment'] or ''
+                existing.save(update_fields=['marks', 'attendance', 'comment'])
+            log_audit('create', 'result', entity_id=existing.pk, request=request,
+                      details={'student': str(existing.student_id),
+                               'student_name': getattr(existing.student, 'name', ''),
+                               'term': existing.term, 'session': existing.session,
+                               'marks': dict(existing.marks or {}),
+                               'merged_on_conflict': True})
+            return Response(self.get_serializer(existing).data,
+                            status=status.HTTP_200_OK)
         headers = self.get_success_headers(serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
 
@@ -156,6 +209,10 @@ class ResultViewSet(viewsets.ModelViewSet):
                     else:
                         merged[key] = val
                 serializer.validated_data['marks'] = merged
+                # Non-validated fields keep the LOCKED row's fresh values,
+                # not the possibly-stale get_object() snapshot.
+                instance.attendance = current.attendance
+                instance.comment = current.comment
                 self.perform_update(serializer)
             new_marks = merged
         else:
@@ -288,6 +345,35 @@ class ResultViewSet(viewsets.ModelViewSet):
         to_create = []
         to_update = []
         updated_keys = set()
+        # Per-student DELTAS exactly as sent. Phase 2 replays these onto
+        # freshly-locked rows instead of writing back the prefetched
+        # snapshot wholesale — a colleague's save that lands between our
+        # prefetch and write must survive (their subjects/attendance/
+        # comment are not ours to overwrite).
+        deltas = {}
+
+        def _record_delta(sid_str, validated):
+            d = deltas.setdefault(sid_str, {})
+            if 'marks' in validated:
+                d.setdefault('marks', {}).update(validated['marks'] or {})
+            if 'attendance' in validated:
+                d['attendance'] = validated['attendance']
+            if 'comment' in validated:
+                d['comment'] = validated['comment']
+
+        def _apply_delta(obj, delta):
+            if 'marks' in delta:
+                merged = dict(obj.marks or {})
+                for key, val in delta['marks'].items():
+                    if val is None:
+                        merged.pop(key, None)
+                    else:
+                        merged[key] = val
+                obj.marks = merged
+            if 'attendance' in delta:
+                obj.attendance = delta['attendance']
+            if 'comment' in delta:
+                obj.comment = delta['comment'] or ''
 
         def _pending_for(student):
             key = str(student.id)
@@ -329,6 +415,9 @@ class ResultViewSet(viewsets.ModelViewSet):
                 self._reject_mass_clear(request.user, serializer.validated_data.get('marks'))
                 has_data = (
                     any(v is not None for v in marks.values())
+                    # Pure-clear items (all-null marks) are real saves when
+                    # a row exists to clear from — not empty shells.
+                    or (bool(marks) and instance is not None)
                     or data.get('attendance') is not None
                     or (data.get('comment') or '') != ''
                 )
@@ -336,6 +425,7 @@ class ResultViewSet(viewsets.ModelViewSet):
                     skipped.append(str(student.id))
                     continue
                 validated = serializer.validated_data
+                _record_delta(str(student.id), validated)
                 if instance is None:
                     obj = Result(
                         student=student, session=session, term=term,
@@ -377,8 +467,22 @@ class ResultViewSet(viewsets.ModelViewSet):
                 if to_create:
                     Result.objects.bulk_create(to_create)
                 if to_update:
+                    # Re-read under lock and replay ONLY our deltas onto
+                    # current DB state. Writing the prefetched objects back
+                    # wholesale would resurrect stale attendance/comment
+                    # and wipe subjects a colleague saved after prefetch.
+                    locked = {
+                        str(r.student_id): r
+                        for r in Result.objects.select_for_update()
+                        .filter(pk__in=[o.pk for o in to_update]).order_by('pk')
+                    }
+                    fresh_updates = []
+                    for obj in to_update:
+                        fresh = locked.get(str(obj.student_id)) or obj
+                        _apply_delta(fresh, deltas.get(str(obj.student_id), {}))
+                        fresh_updates.append(fresh)
                     Result.objects.bulk_update(
-                        to_update, ['marks', 'attendance', 'comment'])
+                        fresh_updates, ['marks', 'attendance', 'comment'])
                 log_audit('bulk_save', 'result', request=request,
                           details={'session': session, 'term': term,
                                    'saved': saved, 'skipped': skipped,
@@ -391,40 +495,55 @@ class ResultViewSet(viewsets.ModelViewSet):
             # still hold their merged values — replay them.)
             logger.warning('Bulk result save hit a create race; merging.')
             for obj in to_create:
-                instance = Result.objects.filter(
-                    student=obj.student, term=term, session=session).first()
-                if instance is None:
-                    try:
-                        obj.save()
-                    except IntegrityError:
-                        instance = Result.objects.filter(
-                            student=obj.student, term=term,
-                            session=session).first()
-                        if instance is None:
-                            raise
-                    else:
-                        continue
-                merged = dict(instance.marks or {})
-                for key, val in (obj.marks or {}).items():
-                    if val is None:
-                        merged.pop(key, None)
-                    else:
-                        merged[key] = val
-                instance.marks = merged
-                if obj.attendance is not None:
-                    instance.attendance = obj.attendance
-                if obj.comment:
-                    instance.comment = obj.comment
-                instance.save()
-            for instance in to_update:
-                fresh = Result.objects.filter(pk=instance.pk).first()
-                if fresh is None:
+                with db_transaction.atomic():
+                    instance = (Result.objects.select_for_update()
+                                .filter(student=obj.student, term=term,
+                                        session=session).first())
+                    if instance is None:
+                        try:
+                            with db_transaction.atomic():
+                                obj.save()
+                            continue
+                        except IntegrityError:
+                            instance = (Result.objects.select_for_update()
+                                        .filter(student=obj.student, term=term,
+                                                session=session).first())
+                            if instance is None:
+                                raise
+                    merged = dict(instance.marks or {})
+                    for key, val in (obj.marks or {}).items():
+                        if val is None:
+                            merged.pop(key, None)
+                        else:
+                            merged[key] = val
+                    instance.marks = merged
+                    if obj.attendance is not None:
+                        instance.attendance = obj.attendance
+                    if obj.comment:
+                        instance.comment = obj.comment
                     instance.save()
+            # Updates replay as deltas onto fresh locked rows — never the
+            # stale prefetched objects (that was the lost-marks bug).
+            create_sids = {str(o.student_id) for o in to_create}
+            for sid_str, delta in deltas.items():
+                if sid_str in create_sids:
                     continue
-                fresh.marks = instance.marks
-                fresh.attendance = instance.attendance
-                fresh.comment = instance.comment
-                fresh.save()
+                student = students_by_id.get(sid_str)
+                if student is None:
+                    continue
+                with db_transaction.atomic():
+                    fresh = (Result.objects.select_for_update()
+                             .filter(student=student, term=term,
+                                     session=session).first())
+                    if fresh is None:
+                        Result.objects.create(
+                            student=student, session=session, term=term,
+                            marks=dict(delta.get('marks') or {}),
+                            attendance=delta.get('attendance'),
+                            comment=delta.get('comment') or '')
+                        continue
+                    _apply_delta(fresh, delta)
+                    fresh.save(update_fields=['marks', 'attendance', 'comment'])
             log_audit('bulk_save', 'result', request=request,
                       details={'session': session, 'term': term,
                                'saved': saved, 'skipped': skipped,

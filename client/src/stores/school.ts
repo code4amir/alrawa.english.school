@@ -13,6 +13,117 @@ const CACHE_TTL = 60_000;
 // when it starts and discards its response if a save landed mid-flight.
 let classResultsEpoch = 0;
 
+/* ---- Result-save resilience -------------------------------------------
+   Saves are subject-delta payloads, so re-sending them is idempotent:
+   transport failures (dropped connection, timeout, 5xx from a cold/waking
+   backend) are retried with backoff, and payloads that still fail are
+   persisted to a localStorage queue flushed on reconnect. 4xx validation
+   responses are never retried. */
+type BulkResultItem = { student: string; marks?: Record<string, number | null>; attendance?: { days: number; present: number } | null; comment?: string };
+type BulkResultResponse = { saved: string[]; skipped: string[]; failed: { student: string; error: string }[] };
+interface PendingResultEntry { term: string; session?: string; items: BulkResultItem[] }
+
+const PENDING_QUEUE_KEY = 'alrawa-pending-result-saves-v1';
+
+function loadPendingQueue(): PendingResultEntry[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PENDING_QUEUE_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+
+function storePendingQueue(q: PendingResultEntry[]) {
+  try {
+    if (q.length) localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(q));
+    else localStorage.removeItem(PENDING_QUEUE_KEY);
+  } catch { /* private mode / quota — drafts still protect the page */ }
+}
+
+function enqueuePendingResultSave(term: string, session: string | undefined, items: BulkResultItem[]) {
+  if (!items.length) return;
+  const q = loadPendingQueue();
+  for (const item of items) {
+    let entry = q.find((e) => String(e.term) === String(term) && (e.session || '') === (session || ''));
+    if (!entry) { entry = { term, session, items: [] }; q.push(entry); }
+    const existing = entry.items.find((i) => i.student === item.student);
+    if (existing) {
+      if (item.marks) existing.marks = { ...(existing.marks || {}), ...item.marks };
+      if ('attendance' in item) existing.attendance = item.attendance;
+      if ('comment' in item) existing.comment = item.comment;
+    } else {
+      entry.items.push({ ...item });
+    }
+  }
+  storePendingQueue(q);
+}
+
+function isTransportError(e: any): boolean {
+  const st = e?.response?.status;
+  if (st === undefined || st === null) return true;
+  return st === 429 || st >= 500;
+}
+
+async function retryTransport<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
+  let lastErr: any;
+  for (let i = 0; i < attempts; i++) {
+    try { return await fn(); } catch (e: any) {
+      lastErr = e;
+      if (!isTransportError(e) || i === attempts - 1) throw e;
+      await new Promise((r) => setTimeout(r, [1000, 3000, 8000][i] || 8000));
+    }
+  }
+  throw lastErr;
+}
+
+async function sendBulkChunk(term: string, items: BulkResultItem[], session?: string): Promise<BulkResultResponse> {
+  const res = await retryTransport(() => api.post('/results/bulk/', { term, session, items }));
+  return res.data;
+}
+
+const BULK_CHUNK_SIZE = 20;
+
+async function sendBulkChunked(term: string, items: BulkResultItem[], session: string | undefined, enqueueOnFail: boolean): Promise<BulkResultResponse> {
+  const saved: string[] = [], skipped: string[] = [], failed: { student: string; error: string }[] = [];
+  for (let i = 0; i < items.length; i += BULK_CHUNK_SIZE) {
+    const chunk = items.slice(i, i + BULK_CHUNK_SIZE);
+    try {
+      const r = await sendBulkChunk(term, chunk, session);
+      saved.push(...(r.saved || []));
+      skipped.push(...(r.skipped || []));
+      failed.push(...(r.failed || []));
+    } catch {
+      if (enqueueOnFail) enqueuePendingResultSave(term, session, chunk);
+      for (const it of chunk) failed.push({ student: it.student, error: 'Network error — queued for retry when connection returns' });
+    }
+  }
+  return { saved, skipped, failed };
+}
+
+let flushingPending: Promise<number> | null = null;
+export async function flushPendingResultSaves(): Promise<number> {
+  if (flushingPending) return flushingPending;
+  flushingPending = (async () => {
+    const q = loadPendingQueue();
+    if (!q.length) return 0;
+    let flushed = 0;
+    const remaining: PendingResultEntry[] = [];
+    for (const entry of q) {
+      const r = await sendBulkChunked(entry.term, entry.items, entry.session, false);
+      const failedIds = new Set((r.failed || []).map((f) => String(f.student)));
+      const remainingItems = entry.items.filter((it) => failedIds.has(it.student));
+      flushed += entry.items.length - remainingItems.length;
+      if (remainingItems.length) remaining.push({ ...entry, items: remainingItems });
+    }
+    storePendingQueue(remaining);
+    return flushed;
+  })().finally(() => { flushingPending = null; });
+  return flushingPending;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { flushPendingResultSaves().catch(() => {}); });
+}
+
 interface SchoolState {
   classes: SchoolClass[];
   students: Student[];
@@ -592,22 +703,39 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
     if (attendance !== undefined) payload.attendance = attendance;
     if (comment !== undefined) payload.comment = comment;
 
-    // Upsert: Result has UniqueConstraint(student, term, session) and POSTing a
-    // duplicate returns 400 ("must make a unique set"). Create first; on that
-    // specific conflict, PATCH the existing row.
+    // Upsert: Result has UniqueConstraint(student, term, session). The
+    // server now merges duplicates on POST (200), but older responses may
+    // still 400 with "unique set" — fall back to GET + PATCH for those.
+    // Transport failures retry with backoff, then queue for auto-flush.
+    const pendingItem: BulkResultItem = { student: studentId, marks: marks || {} };
+    if (attendance !== undefined) pendingItem.attendance = attendance;
+    if (comment !== undefined) pendingItem.comment = comment;
     try {
-      await api.post(`/students/${studentId}/results/`, payload);
+      await retryTransport(() => api.post(`/students/${studentId}/results/`, payload));
     } catch (e: any) {
       const errs = e?.response?.data?.non_field_errors;
       const isDup = e?.response?.status === 400 && Array.isArray(errs) && errs.some((m: string) => String(m).includes('unique set'));
-      if (!isDup) throw e;
+      if (!isDup) {
+        if (isTransportError(e)) enqueuePendingResultSave(term, session, [pendingItem]);
+        throw e;
+      }
       if (!existing) {
-        const ex = await api.get(`/students/${studentId}/results/`, { params: session ? { session } : {} });
-        const rows = ex.data.results || ex.data.data || ex.data || [];
-        existing = rows.find((r: any) => String(r.term) === String(term)) || null;
+        try {
+          const ex = await retryTransport(() => api.get(`/students/${studentId}/results/`, { params: session ? { session } : {} }));
+          const rows = ex.data.results || ex.data.data || ex.data || [];
+          existing = rows.find((r: any) => String(r.term) === String(term)) || null;
+        } catch (ge: any) {
+          if (isTransportError(ge)) enqueuePendingResultSave(term, session, [pendingItem]);
+          throw ge;
+        }
       }
       if (!existing) throw e;
-      await api.patch(`/results/${existing.id}/`, payload);
+      try {
+        await retryTransport(() => api.patch(`/results/${existing.id}/`, payload));
+      } catch (pe: any) {
+        if (isTransportError(pe)) enqueuePendingResultSave(term, session, [pendingItem]);
+        throw pe;
+      }
     }
     classResultsEpoch++;
     set((s) => {
@@ -627,7 +755,9 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
   // that trips edge firewalls into IP bans. Partial success by design: the
   // server returns per-student failed[] and the caller names them.
   saveBulkResults: async (term, items, session) => {
-    const res = await api.post('/results/bulk/', { term, session, items });
+    // Chunked + retried + queued on transport failure (see helpers above).
+    // Small grids still send exactly one request.
+    const data = await sendBulkChunked(term, items, session, true);
     classResultsEpoch++;
     set((s) => {
       const next = { ...s.studentResultsCache };
@@ -642,7 +772,7 @@ export const useSchoolStore = create<SchoolState>((set, get) => ({
       }
       return { studentResultsCache: next, _fetchedAt: fetchedAt };
     });
-    return res.data;
+    return data;
   },
   getStudentResults: async (studentId: string, session?: string) => {
     const key = `${studentId}${session ? '-' + session : ''}`;

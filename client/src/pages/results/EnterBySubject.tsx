@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react';
 import type { MutableRefObject } from 'react';
-import { useSchoolStore, useAuthStore } from '../../store';
+import { useSchoolStore, useAuthStore, flushPendingResultSaves } from '../../store';
 import { toast } from '../../components/Toast';
 import ClassSelect from '../../components/ClassSelect';
 import { gradeFromMarks, gradeChip } from '../../lib/grading';
@@ -19,6 +19,12 @@ const ENTER_PREFS_KEY = 'alrawa-enter-subject-v1';
 const loadEnterPrefs = (): Record<string, string> => {
   try { return JSON.parse(localStorage.getItem(ENTER_PREFS_KEY) || '{}'); } catch { return {}; }
 };
+
+// Unsaved-typing drafts: a dropped connection / closed tab must not lose a
+// class grid of typed marks. Keyed by class|session|term|subject.
+const DRAFT_PREFIX = 'alrawa-result-draft-v1-';
+const draftKeyFor = (clsId: string, session: string, term: string, subject: string) =>
+  `${DRAFT_PREFIX}${clsId}|${session}|${term}|${subject}`;
 
 /* Memoized grid rows — typing in one input must not re-render every other
    row. All handlers are stable useCallbacks with functional setState, so
@@ -89,7 +95,12 @@ export default function EnterBySubject() {
   const [saveError, setSaveError] = useState('');
   const [saveProgress, setSaveProgress] = useState<{ done: number; total: number } | null>(null);
   const [coworkerNote, setCoworkerNote] = useState('');
+  const [draftNote, setDraftNote] = useState('');
+  const clsRef = useRef<any>(null);
+  const prevUnsavedRef = useRef(false);
+  const persistedBasisRef = useRef('');
   const statusTimer = useRef<any>(null);
+  useEffect(() => { clsRef.current = cls; }, [cls]);
 
   const loadResults = async (clsId: string) => {
     const key = `${clsId}-${sessionFilter}`;
@@ -103,6 +114,20 @@ export default function EnterBySubject() {
   };
 
   const handleSelectClass = (c: any) => { if (!c) { setCls(null); setBulkSubject(''); return; } setCls(c); setBulkSubject(''); fetchSubjects(c.id); if (sessionFilter) loadResults(c.id); fetchStudents({ className: c.name }, true); };
+
+  // Flush result saves queued while offline (also auto-flushes on 'online').
+  useEffect(() => {
+    let alive = true;
+    flushPendingResultSaves().then((n) => {
+      if (alive && n > 0) {
+        toast(`Saved ${n} queued result save${n > 1 ? 's' : ''} ✓`, 'success');
+        const c = clsRef.current;
+        if (c) loadResults(c.id);
+      }
+    }).catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     fetchAcademicYears().then(() => {
@@ -240,25 +265,67 @@ export default function EnterBySubject() {
     const basis = `${cls.id}|${bulkSubject}|${bulkTerm}`;
     const reset = basis !== buildBasis.current;
     buildBasis.current = basis;
-    if (reset) setCoworkerNote('');
     const canonicalSubject = SUBJECT_KEY_MAP[bulkSubject] || bulkSubject;
     const ids = clsStudents.map((s: any) => String(s.id));
     const rowOf = (sid: string) => resultsByStudentTerm.get(`${sid}|${bulkTerm}`);
 
+    // Recovered draft (typed before a drop/close) wins over server values
+    // on a fresh basis — losing it would silently re-blank the grid.
+    let draft: any = null;
+    if (reset) {
+      setCoworkerNote('');
+      try { draft = JSON.parse(localStorage.getItem(draftKeyFor(cls.id, sessionFilter, bulkTerm, bulkSubject)) || 'null'); } catch { draft = null; }
+      if (draft && (Object.keys(draft.marks || {}).length || Object.keys(draft.att || {}).length || Object.keys(draft.comment || {}).length)) {
+        setHasUnsavedChanges(true);
+        setDraftNote('Recovered unsaved typing from before — press Save to store it.');
+      } else {
+        draft = null;
+        setDraftNote('');
+      }
+    }
+
     if (isAttendance) {
       setBulkAtt((prev) => rebuildBulkValues(prev, reset, ids, (sid) => {
+        if (reset && draft?.att?.[sid]) return draft.att[sid];
         const r = rowOf(sid);
         return { days: String(r?.attendance?.days || ''), present: String(r?.attendance?.present || '') };
       }));
     } else if (isComment) {
-      setBulkComment((prev) => rebuildBulkValues(prev, reset, ids, (sid) => rowOf(sid)?.comment || ''));
+      setBulkComment((prev) => rebuildBulkValues(prev, reset, ids, (sid) =>
+        reset && draft?.comment?.[sid] !== undefined ? draft.comment[sid] : (rowOf(sid)?.comment || '')));
     } else {
       setBulkMarks((prev) => rebuildBulkValues(prev, reset, ids, (sid) => {
+        if (reset && draft?.marks?.[sid] !== undefined) return draft.marks[sid];
         const r = rowOf(sid);
         return r?.marks?.[canonicalSubject] !== undefined ? String(r.marks[canonicalSubject]) : '';
       }));
     }
   }, [bulkSubject, bulkTerm, allResults, clsStudents]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Persist unsaved typing as a draft; clear it once a save lands
+  // (hasUnsavedChanges true → false transition).
+  useEffect(() => {
+    // Skip the first run per basis: on a switch this closure still holds
+    // the PREVIOUS grid's values; writing them under the new key would
+    // corrupt the new grid's draft for one tick. The build effect's
+    // setState re-renders with matching values, and this run persists.
+    if (cls && bulkSubject) {
+      const basis = `${cls.id}|${bulkSubject}|${bulkTerm}`;
+      if (persistedBasisRef.current !== basis) {
+        persistedBasisRef.current = basis;
+      } else {
+        const key = draftKeyFor(cls.id, sessionFilter, bulkTerm, bulkSubject);
+        try {
+          if (hasUnsavedChanges) {
+            localStorage.setItem(key, JSON.stringify({ marks: bulkMarks, att: bulkAtt, comment: bulkComment, ts: Date.now() }));
+          } else if (prevUnsavedRef.current) {
+            localStorage.removeItem(key);
+          }
+        } catch { /* private mode / quota */ }
+      }
+    }
+    prevUnsavedRef.current = hasUnsavedChanges;
+  }, [bulkMarks, bulkAtt, bulkComment, hasUnsavedChanges, cls, bulkSubject, bulkTerm, sessionFilter]);
 
   const saveBulkMarks = async () => {
     if (!selectedSubj) return;
@@ -321,7 +388,7 @@ export default function EnterBySubject() {
     // values visible (preserve-dirty) instead of being blanked by the
     // server rebuild below — and no forced reset, so typing survives.
     setAllResults((prev: any[]) => mergeSavedMarks(prev, succeeded, bulkTerm, canonicalSubject, bulkMarks, selectedSubj.fullMarks));
-    if (failed.length === 0) buildBasis.current = ''; // force one fresh rebuild (e.g. clamped values)
+    if (failed.length === 0) { buildBasis.current = ''; setDraftNote(''); } // force one fresh rebuild (e.g. clamped values)
     await loadResults(cls.id);
     setSaveProgress(null);
     // U5: diff sibling subjects against the pre-save snapshot — our own save
@@ -394,7 +461,7 @@ export default function EnterBySubject() {
     }
     setHasUnsavedChanges(failed.length > 0);
     setAllResults((prev: any[]) => mergeSavedAttendance(prev, succeeded, bulkTerm, bulkAtt));
-    if (failed.length === 0) buildBasis.current = '';
+    if (failed.length === 0) { buildBasis.current = ''; setDraftNote(''); }
     await loadResults(cls.id);
     setSaveProgress(null);
     if (failed.length > 0) {
@@ -440,7 +507,7 @@ export default function EnterBySubject() {
     }
     setHasUnsavedChanges(failed.length > 0);
     setAllResults((prev: any[]) => mergeSavedComments(prev, succeeded, bulkTerm, bulkComment));
-    if (failed.length === 0) buildBasis.current = '';
+    if (failed.length === 0) { buildBasis.current = ''; setDraftNote(''); }
     await loadResults(cls.id);
     setSaveProgress(null);
     if (failed.length > 0) {
@@ -506,6 +573,12 @@ export default function EnterBySubject() {
             <div className="px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 text-blue-800">
               <span>👥 {coworkerNote}</span>
               <button onClick={() => setCoworkerNote('')} className="px-2 py-0.5 bg-white border border-blue-200 rounded-lg hover:bg-blue-100">Dismiss</button>
+            </div>
+          )}
+          {draftNote && (
+            <div className="px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 bg-amber-50 border border-amber-300 text-amber-800">
+              <span>📝 {draftNote}</span>
+              <button onClick={() => setDraftNote('')} className="px-2 py-0.5 bg-white border border-amber-300 rounded-lg hover:bg-amber-100">Dismiss</button>
             </div>
           )}
           {lock && (

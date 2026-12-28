@@ -154,6 +154,21 @@ class ResultConcurrentMergeTests(TestCase):
         self.result.refresh_from_db()
         self.assertEqual(self.result.marks, {})
 
+    def test_create_race_merges_instead_of_conflicting(self):
+        # Two teachers first-enter marks for the same student/term from
+        # snapshots with no row: the second POST must merge onto the row
+        # the first created, not 400/500 and lose the subject.
+        res1 = self.client.post(
+            f'/api/students/{self.student.id}/results/',
+            {'term': '2', 'session': '2026', 'marks': {'Math': 60}}, format='json')
+        self.assertEqual(res1.status_code, 201)
+        res2 = self.client.post(
+            f'/api/students/{self.student.id}/results/',
+            {'term': '2', 'session': '2026', 'marks': {'Bangla': 70}}, format='json')
+        self.assertEqual(res2.status_code, 200)
+        row = Result.objects.get(student=self.student, term='2', session='2026')
+        self.assertEqual(row.marks, {'Math': 60, 'Bangla': 70})
+
 
 class ResultMassClearGuardTests(TestCase):
     """One non-admin save may not wipe many subjects at once (C1)."""
@@ -415,6 +430,26 @@ class ResultBulkTests(TestCase):
         r1 = Result.objects.get(student=self.s1, term='1', session='2026')
         # Sibling subject survives the merge.
         self.assertEqual(r1.marks, {'Bangla': 80, 'Math': 75})
+
+    def test_bulk_deltas_preserve_sibling_fields(self):
+        # Each bulk item carries only ONE field kind; the others must be
+        # replayed as deltas, never written back from the stale prefetch.
+        res = self._bulk([{'student': str(self.s1.id), 'marks': {'Math': 75},
+                           'comment': 'Good'}])
+        self.assertEqual(res.data['saved'], [str(self.s1.id)])
+        res = self._bulk([{'student': str(self.s1.id),
+                           'attendance': {'days': 90, 'present': 88}}])
+        self.assertEqual(res.data['saved'], [str(self.s1.id)])
+        r1 = Result.objects.get(student=self.s1, term='1', session='2026')
+        self.assertEqual(r1.marks, {'Bangla': 80, 'Math': 75})
+        self.assertEqual(r1.comment, 'Good')
+        self.assertEqual(r1.attendance, {'days': 90, 'present': 88})
+        res = self._bulk([{'student': str(self.s1.id), 'marks': {'Math': None}}])
+        self.assertEqual(res.data['saved'], [str(self.s1.id)])
+        r1.refresh_from_db()
+        self.assertEqual(r1.marks, {'Bangla': 80})
+        self.assertEqual(r1.comment, 'Good')
+        self.assertEqual(r1.attendance, {'days': 90, 'present': 88})
 
     def test_per_item_failure_does_not_abort_batch(self):
         res = self._bulk([

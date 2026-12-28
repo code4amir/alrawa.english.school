@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { useSchoolStore, useAuthStore } from '../../store';
+import { useSchoolStore, useAuthStore, flushPendingResultSaves } from '../../store';
 import { toast } from '../../components/Toast';
 import ClassSelect from '../../components/ClassSelect';
 import { gradeFromMarks, gradeChip, gpaToGrade, calcTermSummary, calcTermRanks } from '../../lib/grading';
@@ -12,6 +12,14 @@ const SUBJECT_KEY_MAP: Record<string, string> = {
   'Religion & Quran Learning': 'Religion and Quran Learning',
   'Quran Learning': 'Religion and Quran Learning',
 };
+
+// Unsaved-typing drafts per student|term|session (survive drops/reloads).
+const STUDENT_DRAFT_PREFIX = 'alrawa-student-result-draft-v1-';
+const studentDraftKey = (sid: string, term: string, session: string) =>
+  `${STUDENT_DRAFT_PREFIX}${sid}|${term}|${session}`;
+function loadStudentDraft(sid: string, term: string, session: string): any {
+  try { return JSON.parse(localStorage.getItem(studentDraftKey(sid, term, session)) || 'null'); } catch { return null; }
+}
 
 export default function EnterByStudent() {
   const { students, fetchStudents, subjects, fetchSubjects, saveStudentResult, academicYears, fetchAcademicYears, classResults, fetchClassResults, resultLocks, fetchResultLocks, lockResults, unlockResults } = useSchoolStore();
@@ -27,6 +35,7 @@ export default function EnterByStudent() {
   const [allResults, setAllResults] = useState<any[]>([]);
   const [reportTerm, setReportTerm] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | ''>('');
+  const [draftNote, setDraftNote] = useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [sessionFilter, setSessionFilter] = useState('');
   const saveTimer = useRef<any>(null);
@@ -40,6 +49,13 @@ export default function EnterByStudent() {
   // teacher's autosave never clobbers a colleague's concurrent edits.
   const attendanceEditedRef = useRef(false);
   const commentEditedRef = useRef(false);
+  // Subjects actually edited since load/last save — autosaves send ONLY
+  // these, so a colleague's concurrent subject is never resent stale.
+  const dirtyMarksRef = useRef<Set<string>>(new Set());
+  const loadedForRef = useRef('');
+  const prevUnsavedRef = useRef(false);
+  const clsRef = useRef<any>(null);
+  useEffect(() => { clsRef.current = cls; }, [cls]);
 
   useEffect(() => { marksRef.current = marks; }, [marks]);
   useEffect(() => { attendanceRef.current = attendance; }, [attendance]);
@@ -89,13 +105,90 @@ export default function EnterByStudent() {
 
   useEffect(() => {
     if (!activeStudent) return;
-    if (result?.marks) { const m: Record<string, string> = {}; Object.entries(result.marks).forEach(([k, v]) => { m[k] = String(v); }); setMarks(m); } else { setMarks({}); }
-    if (result?.attendance) { setAttendance({ days: String(result.attendance.days || ''), present: String(result.attendance.present || '') }); } else { setAttendance({ days: '', present: '' }); }
-    setComment(result?.comment || '');
-    // Fresh student/term: prefilled values are NOT edits — clear delta flags.
-    attendanceEditedRef.current = false;
-    commentEditedRef.current = false;
+    loadedForRef.current = `${activeStudent.id}|${activeTerm}|${sessionRef.current}`;
+    const draft = loadStudentDraft(String(activeStudent.id), activeTerm, sessionRef.current);
+    if (draft?.marks) {
+      setMarks(draft.marks);
+      dirtyMarksRef.current = new Set(draft.dirty || []);
+    } else if (result?.marks) {
+      const m: Record<string, string> = {}; Object.entries(result.marks).forEach(([k, v]) => { m[k] = String(v); });
+      setMarks(m);
+      dirtyMarksRef.current = new Set();
+    } else {
+      setMarks({});
+      dirtyMarksRef.current = new Set();
+    }
+    if (draft?.attendance) {
+      setAttendance(draft.attendance);
+      attendanceEditedRef.current = !!draft.attEdited;
+    } else if (result?.attendance) {
+      setAttendance({ days: String(result.attendance.days || ''), present: String(result.attendance.present || '') });
+      attendanceEditedRef.current = false;
+    } else {
+      setAttendance({ days: '', present: '' });
+      attendanceEditedRef.current = false;
+    }
+    if (draft && draft.comment !== undefined) {
+      setComment(draft.comment);
+      commentEditedRef.current = !!draft.commentEdited;
+    } else {
+      setComment(result?.comment || '');
+      commentEditedRef.current = false;
+    }
+    if (draft && (Object.keys(draft.marks || {}).length || draft.attendance || draft.comment)) {
+      setHasUnsavedChanges(true);
+      setDraftNote('Recovered unsaved typing for this student — press Save to store it.');
+    } else {
+      setDraftNote('');
+    }
   }, [activeStudent, activeTerm, allResults.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Persist unsaved typing as a draft; clear on save success
+  // (hasUnsavedChanges true → false transition). Guarded by loadedForRef
+  // so a student switch never writes the previous student's values
+  // under the new student's key.
+  const persistedForRef = useRef('');
+  useEffect(() => {
+    // Skip the first run per student/term: on a switch this closure still
+    // holds the PREVIOUS student's values; the load effect's setState
+    // re-renders with matching values, and the next run persists those.
+    if (activeStudent && loadedForRef.current === `${activeStudent.id}|${activeTerm}|${sessionFilter}`) {
+      const forKey = loadedForRef.current;
+      if (persistedForRef.current !== forKey) {
+        persistedForRef.current = forKey;
+      } else {
+        const key = studentDraftKey(String(activeStudent.id), activeTerm, sessionFilter);
+        try {
+          if (hasUnsavedChanges) {
+            localStorage.setItem(key, JSON.stringify({
+              marks, attendance, comment,
+              dirty: [...dirtyMarksRef.current],
+              attEdited: attendanceEditedRef.current,
+              commentEdited: commentEditedRef.current,
+              ts: Date.now(),
+            }));
+          } else if (prevUnsavedRef.current) {
+            localStorage.removeItem(key);
+          }
+        } catch { /* private mode / quota */ }
+      }
+    }
+    prevUnsavedRef.current = hasUnsavedChanges;
+  }, [marks, attendance, comment, hasUnsavedChanges, activeStudent, activeTerm, sessionFilter]);
+
+  // Flush result saves queued while offline (also auto-flushes on 'online').
+  useEffect(() => {
+    let alive = true;
+    flushPendingResultSaves().then((n) => {
+      if (alive && n > 0) {
+        toast(`Saved ${n} queued result save${n > 1 ? 's' : ''} ✓`, 'success');
+        const c = clsRef.current;
+        if (c && sessionRef.current) loadResults(c.id);
+      }
+    }).catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const ranks = useMemo(() => activeStudent ? calcTermRanks(clsStudents, activeTerm, subjects, allResults) : {}, [activeStudent, clsStudents, activeTerm, subjects, allResults]);
   const myRank = activeStudent ? (ranks[activeStudent.id] || '—') : '—';
@@ -117,8 +210,20 @@ export default function EnterByStudent() {
     if (lockedForMe) { toast('This term is locked — ask an admin to unlock it.', 'error'); return; }
     setSaveStatus('saving'); clearTimeout(statusTimer.current);
     const m = marksRef.current;
-    const marksData: Record<string, number> = {};
-    subjects.forEach((sub: any) => { const v = m[sub.name]; if (v !== '' && v !== undefined && !isNaN(+v)) marksData[sub.name] = Math.max(0, Math.min(+v, sub.fullMarks)); });
+    // True delta: ONLY subjects edited since load/last save are sent
+    // (blank = explicit null = clear). Untouched subjects from the stale
+    // page snapshot never travel, so a colleague's concurrent save of a
+    // different subject cannot be overwritten by this autosave.
+    const sentSubjects = new Set<string>();
+    const marksData: Record<string, number | null> = {};
+    for (const subjName of dirtyMarksRef.current) {
+      const sub = subjects.find((s: any) => s.name === subjName);
+      if (!sub) continue;
+      const canonical = SUBJECT_KEY_MAP[sub.name] || sub.name;
+      const v = m[sub.name] !== undefined ? m[sub.name] : m[canonical];
+      sentSubjects.add(subjName);
+      marksData[sub.name] = (v === '' || v === undefined || isNaN(+v)) ? null : Math.max(0, Math.min(+v, sub.fullMarks));
+    }
     // Delta-only: attendance/comment travel ONLY when edited (undefined =
     // backend keeps the stored value). Validates only the edited payload.
     let attendanceData: { days: number; present: number } | null | undefined;
@@ -130,14 +235,22 @@ export default function EnterByStudent() {
       attendanceData = days > 0 ? { days, present } : null;
     }
     const commentData = commentEditedRef.current ? commentRef.current : undefined;
+    if (!sentSubjects.size && attendanceData === undefined && commentData === undefined) {
+      setSaveStatus('saved'); statusTimer.current = setTimeout(() => setSaveStatus(''), 2000); return;
+    }
     await saveStudentResult(activeStudent.id, activeTerm, marksData, attendanceData, commentData, sessionRef.current);
+    // Clear only the subjects this save actually sent (typing that landed
+    // during the await stays dirty for the next autosave).
+    sentSubjects.forEach((s) => dirtyMarksRef.current.delete(s));
     attendanceEditedRef.current = false;
     commentEditedRef.current = false;
     setHasUnsavedChanges(false);
+    setDraftNote('');
     setSaveStatus('saved'); statusTimer.current = setTimeout(() => setSaveStatus(''), 2000);
   };
 
   const handleMarksChange = (subjName: string, value: string, fullMarks: number) => {
+    dirtyMarksRef.current.add(subjName);
     setHasUnsavedChanges(true);
     if (!isNaN(parseFloat(value)) && parseFloat(value) > fullMarks) toast(`Max marks is ${fullMarks}`, 'error');
     const next = { ...marks, [subjName]: value };
@@ -213,6 +326,7 @@ export default function EnterByStudent() {
             {saveStatus === 'saving' && <span className="text-[10px] text-school-muted animate-pulse">Saving...</span>}
             {saveStatus === 'saved' && <span className="text-[10px] text-green-600 font-bold">✓ Saved</span>}
           </div>
+          {draftNote && <p className="text-[11px] text-amber-600 font-bold">📝 {draftNote}</p>}
           <div className="bg-white rounded-2xl border border-school-border p-4">
             <h4 className="font-serif text-sm text-school-primary mb-3">{TERM_NAMES[activeTerm]}</h4>
             {subjects.length === 0 ? <div className="text-center py-8 text-school-muted"><p className="text-sm">No subjects set up.</p></div> : (
